@@ -825,8 +825,7 @@ struct HotTurn {
         _draftIdentity=draftFileIdentity(draftPath);
         // Depth 2 decodes faster than 4 on an M1 Max (Qwen4 Q4, 4161-token prompt):
         // fewer rejected draft tokens means fewer expert reads per verify round.
-        // iPhones keep 4 until measured there.
-        _draftDepth=TARGET_OS_IOS?4:2;
+        _draftDepth=2;
         if (const char *setting=getenv("MILLIE_FLASH_DFLASH_DRAFT_TOKENS")) {
             _customDraftDepth=true;
             char *end=nullptr;
