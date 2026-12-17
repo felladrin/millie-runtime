@@ -250,7 +250,8 @@ def run_request(port, messages, max_tokens, pid, logpath, offset, log):
             "promptTokensReused", "prefillReadBytes", "decodeReadBytes",
             "decodeExpertBytes", "decodeIOWaitMillis", "decodeRoutingMillis",
             "decodeGPUMillis", "decodeEncodeMillis", "decodeExecMillis",
-            "prefillMode", "speculative", "rounds", "proposed", "accepted")}
+            "prefillMode", "speculative", "rounds", "proposed", "accepted",
+            "draftDepth", "depthCounts", "verifyMillis", "draftMillis")}
     return out, offset
 
 
