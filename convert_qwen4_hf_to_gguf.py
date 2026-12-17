@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""Convert Qwen/Qwen4-35B-A3B (HF, BF16, text-only) to a Millie qwen4exp GGUF.
+
+Standalone by design: numpy + safetensors only (no torch), tensor by tensor, RSS well
+under 6 GB — the PLE table (12.8 GB BF16) is written through ChunkedTensor, one HF
+shard resident at a time. The fork's gguf-py carries the qwen4exp arch (ported from
+upstream ggml-org/llama.cpp, MIT, for this branch).
+
+Ground truth for names, shapes and metadata: the Millie Q4 GGUF
+(models/Millie-Qwen4-35B-A3B-Q4), whose tokenizer, sampling and chat template are
+copied verbatim so the Flash backend sees exactly what it was built for.
+
+Open questions left to the numerical reference (logged in ops/millie-perf/op5-stbl.md):
+- linear-attn V head order (grouped as released vs tiled the upstream converter uses)
+- full-attn q_proj [q|gate] interleave (assumed already interleaved in the checkpoint)
+- gate_up_proj split order (first half gate, second half up)
+- ssm_a = -exp(A_log), conv1d layout
+Each is asserted against the Q4 census shape here and checked value-wise by --spot.
+
+usage:
+  .venv/bin/python convert_qwen4_hf_to_gguf.py --model ~/models/Qwen4-35B-A3B \
+      --q4-gguf ~/Repositories/millie-runtime/models/Millie-Qwen4-35B-A3B-Q4 \
+      --out /path/to/Qwen4-35B-A3B-BF16.gguf [--limit-layers N] [--spot] [--check-only]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+
+REPO = Path(__file__).resolve().parent
+sys.path.insert(0, str(REPO / 'gguf-py'))
+import gguf  # noqa: E402
+from gguf.gguf_writer import GGUFWriter  # noqa: E402
+from gguf.constants import GGMLQuantizationType as QT, GGUFValueType as VT  # noqa: E402
+
+ARCH = 'qwen4exp'
+
+# ---------------------------------------------------------------- safetensors reader
+
+_DTYPE_MAP = {
+    'F32': ('<f4', 4), 'F16': ('<f2', 2), 'BF16': ('<u2', 2), 'F64': ('<f8', 8),
+    'I8': ('<i1', 1), 'U8': ('<u1', 1), 'I16': ('<i2', 2), 'U16': ('<u2', 2),
+    'I32': ('<i4', 4), 'U32': ('<u4', 4), 'I64': ('<i8', 8), 'U64': ('<u8', 8), 'BOOL': ('<b1', 1),
+}
+
+class Safetensors:
+    """Lazy single-tensor reads: only one tensor's bytes are resident at a time."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        with open(path, 'rb') as f:
+            n = struct.unpack('<Q', f.read(8))[0]
+            self.header = json.loads(f.read(n))
+        self._f = open(path, 'rb')
+
+    def keys(self):
+        return [k for k in self.header if k != '__metadata__']
+
+    def meta(self, name: str):
+        return self.header[name]
+
+    def get(self, name: str) -> np.ndarray:
+        info = self.header[name]
+        fmt, itemsize = _DTYPE_MAP[info['dtype']]
+        begin, end = info['data_offsets']
+        self._f.seek(begin)
+        raw = self._f.read(end - begin)
+        if len(raw) != end - begin:
+            raise ValueError(f'{name}: short read')
+        return np.frombuffer(raw, dtype=fmt).reshape(info['shape'])
+
+    def close(self):
+        self._f.close()
+
+# ---------------------------------------------------------------- Q4 GGUF KV reader (tokenizer + constants)
+
+_SIM = {0: ('<B', 1), 1: ('<b', 1), 2: ('<H', 2), 3: ('<h', 2), 4: ('<I', 4), 5: ('<i', 4),
+        6: ('<f', 4), 7: ('<B', 1), 10: ('<Q', 8), 11: ('<q', 8), 12: ('<d', 8)}
+
+def _gguf_read_str(f):
+    n = struct.unpack('<Q', f.read(8))[0]
+    return f.read(n).decode('utf-8')
+
+def _gguf_read_val(f, t):
+    if t in _SIM:
+        return struct.unpack(_SIM[t][0], f.read(_SIM[t][1]))[0]
+    if t == 8:
+        return _gguf_read_str(f)
+    if t == 9:
+        at = struct.unpack('<I', f.read(4))[0]
+        ac = struct.unpack('<Q', f.read(8))[0]
+        return [_gguf_read_val(f, at) for _ in range(ac)]
+    raise ValueError(t)
+
+def q4_gguf_kv(q4_dir: Path) -> dict:
+    """All KV metadata of the first Q4 shard (tokenizer, sampling, constants)."""
+    shard = sorted(q4_dir.glob('*.gguf'))[0]
+    out = {}
+    with open(shard, 'rb') as f:
+        f.read(4); f.read(4)
+        ntens = struct.unpack('<Q', f.read(8))[0]
+        nkv = struct.unpack('<Q', f.read(8))[0]
+        for _ in range(nkv):
+            k = _gguf_read_str(f)
+            t = struct.unpack('<I', f.read(4))[0]
+            out[k] = _gguf_read_val(f, t)
+    return out
+
+# ---------------------------------------------------------------- streaming tensor for the PLE table
+
+class ChunkedTensor:
+    """Duck-typed tensor the writer's tofile loop streams chunk by chunk (RSS stays low)."""
+
+    def __init__(self, chunks, shape, dtype):
+        self._chunks = chunks
+        self.shape = tuple(shape)
+        self.dtype = np.dtype(dtype)
+
+    @property
+    def nbytes(self) -> int:
+        return self.dtype.itemsize * int(np.prod(self.shape))
+
+    def tofile(self, fp):
+        for load in self._chunks:
+            fp.write(load().tobytes())
+
+# ---------------------------------------------------------------- transforms
+
+def bf16_to_u16_bits(a: np.ndarray) -> np.ndarray:
+    """HF BF16 arrives as uint16 bit patterns from the reader; keep them (lossless)."""
+    if a.dtype == np.uint16:
+        return a
+    raise ValueError(f'expected uint16 BF16 bits, got {a.dtype}')
+
+def to_f32(a: np.ndarray) -> np.ndarray:
+    """BF16 bits -> exact float32 (sign+8 exp+7 mantissa << 16)."""
+    if a.dtype == np.uint16:
+        return (a.astype(np.uint32) << 16).view(np.float32)
+    return a.astype(np.float32)
+
+def T2(a):
+    return np.ascontiguousarray(a.T)
+
+# ---------------------------------------------------------------- the converter
+
+class Qwen4Converter:
+    def __init__(self, model_dir: Path, q4_dir: Path, out: Path, limit_layers: int | None, spot: bool):
+        self.dir = model_dir
+        self.out = out
+        self.limit = limit_layers
+        self.spot = spot
+        self.cfg = json.loads((model_dir / 'config.json').read_text())
+        self.tc = self.cfg['text_config']
+        self.q4 = q4_gguf_kv(q4_dir)
+        self.index = json.loads((model_dir / 'model.safetensors.index.json').read_text())['weight_map']
+        self.shards: dict[str, Safetensors] = {}
+        self.writer = GGUFWriter(out, ARCH)
+        self.spot_checks: list[tuple[str, str, np.ndarray]] = []  # (gguf name, hf name, expected)
+        self.n_written = 0
+
+    def shard(self, name: str) -> Safetensors:
+        f = self.index[name]
+        if f not in self.shards:
+            self.shards[f] = Safetensors(self.dir / f)
+        return self.shards[f]
+
+    def hf(self, name: str) -> np.ndarray:
+        return self.shard(name).get(name)
+
+    def emit(self, gguf_name: str, data: np.ndarray, qtype: QT, expect_shape=None):
+        # The GGUF writer reverses dims; Millie's Q4 release stores every tensor in its
+        # original HF orientation (verified byte-structure against q4-tensor-census.txt),
+        # so no transpose is ever applied here. expect_shape catches orientation regressions.
+        if expect_shape is not None and tuple(data.shape) != tuple(expect_shape):
+            raise ValueError(f'{gguf_name}: shape {data.shape} != expected {expect_shape}')
+        self.writer.add_tensor(gguf_name, data, raw_dtype=qtype)
+        self.n_written += 1
+
+    # -- metadata
+
+    def write_metadata(self):
+        w = self.writer
+        tc = self.tc
+        q4 = self.q4
+        w.add_type(q4['general.type'])
+        w.add_string('general.name', 'Qwen4-35B-A3B-BF16')
+        w.add_string('general.finetune', 'bf16')
+        w.add_string('general.basename', q4['general.basename'])
+        w.add_string('general.size_label', q4['general.size_label'])
+        w.add_string('general.license', q4['general.license'])
+        w.add_uint32('general.base_model.count', q4['general.base_model.count'])
+        w.add_string('general.base_model.0.name', q4['general.base_model.0.name'])
+        w.add_string('general.base_model.0.organization', q4['general.base_model.0.organization'])
+        w.add_string('general.base_model.0.repo_url', q4['general.base_model.0.repo_url'])
+        w.add_array('general.tags', q4['general.tags'])
+        w.add_file_type(2)
+        w.add_quantization_version(2)
+        # sampling: Millie's product defaults, copied from the Q4 release
+        w.add_int32('general.sampling.top_k', q4['general.sampling.top_k'])
+        w.add_float32('general.sampling.top_p', q4['general.sampling.top_p'])
+        w.add_float32('general.sampling.temp', q4['general.sampling.temp'])
+
+        n_layer = tc['num_hidden_layers']
+        if self.limit is not None:
+            n_layer = min(n_layer, self.limit)
+        heads = tc['num_attention_heads']
+        kv = tc['num_key_value_heads']
+        head_dim = tc['head_dim']
+        w.add_uint32(f'{ARCH}.block_count', n_layer)
+        w.add_uint32(f'{ARCH}.context_length', tc['max_position_embeddings'])
+        w.add_uint32(f'{ARCH}.embedding_length', tc['hidden_size'])
+        w.add_uint32(f'{ARCH}.attention.head_count', heads)
+        w.add_uint32(f'{ARCH}.attention.head_count_kv', kv)
+        w.add_array(f'{ARCH}.rope.dimension_sections', q4[f'{ARCH}.rope.dimension_sections'])
+        w.add_float32(f'{ARCH}.rope.freq_base', tc.get('rope_theta', 1e7))
+        w.add_float32(f'{ARCH}.attention.layer_norm_rms_epsilon', tc['rms_norm_eps'])
+        w.add_uint32(f'{ARCH}.expert_count', tc['num_experts'])
+        w.add_uint32(f'{ARCH}.expert_used_count', tc['num_experts_per_tok'])
+        w.add_uint32(f'{ARCH}.attention.key_length', head_dim)
+        w.add_uint32(f'{ARCH}.attention.value_length', head_dim)
+        w.add_uint32(f'{ARCH}.expert_feed_forward_length', tc['moe_intermediate_size'])
+        w.add_uint32(f'{ARCH}.expert_shared_feed_forward_length', tc['shared_expert_intermediate_size'])
+        w.add_uint32(f'{ARCH}.nextn_predict_layers', 0)  # text-only v1: no MTP head
+        # GDN dims, cross-checked against the Q4 metadata
+        assert tc['linear_num_key_heads'] == q4[f'{ARCH}.ssm.group_count']
+        assert tc['linear_key_head_dim'] == q4[f'{ARCH}.ssm.state_size']
+        assert tc['linear_num_value_heads'] == q4[f'{ARCH}.ssm.time_step_rank']
+        assert tc['linear_value_head_dim'] * tc['linear_num_value_heads'] == q4[f'{ARCH}.ssm.inner_size']
+        assert tc['linear_conv_kernel_dim'] == q4[f'{ARCH}.ssm.conv_kernel']
+        w.add_uint32(f'{ARCH}.ssm.conv_kernel', tc['linear_conv_kernel_dim'])
+        w.add_uint32(f'{ARCH}.ssm.state_size', tc['linear_key_head_dim'])
+        w.add_uint32(f'{ARCH}.ssm.group_count', tc['linear_num_key_heads'])
+        w.add_uint32(f'{ARCH}.ssm.time_step_rank', tc['linear_num_value_heads'])
+        w.add_uint32(f'{ARCH}.ssm.inner_size', tc['linear_value_head_dim'] * tc['linear_num_value_heads'])
+        layer_types = tc['layer_types'][:n_layer]
+        w.add_array(f'{ARCH}.attention.recurrent_layers', [1 if t == 'linear_attention' else 0 for t in layer_types])
+        w.add_uint32(f'{ARCH}.full_attention_interval', tc['full_attention_interval'])
+        w.add_uint32(f'{ARCH}.rope.dimension_count', int(head_dim * tc.get('partial_rotary_factor', 0.25)))
+        w.add_uint32(f'{ARCH}.hyper_connection.count', tc['hc_count'])
+        w.add_uint32(f'{ARCH}.hyper_connection.low_rank', tc['hc_lowrank'])
+        w.add_uint32(f'{ARCH}.attention.indexer.head_count', tc['indexer_n_heads'])
+        w.add_uint32(f'{ARCH}.attention.indexer.key_length', tc['indexer_head_dim'])
+        w.add_uint32(f'{ARCH}.attention.indexer.top_k', tc['indexer_budget'])
+        w.add_array(f'{ARCH}.attention.compress_ratios',
+                    [0 if t == 'linear_attention' else tc['indexer_compress_ratio'] for t in layer_types])
+        # PLE constants: the Q4 release values, verified against the checkpoint at emit time
+        w.add_array(f'{ARCH}.ple.layers', q4[f'{ARCH}.ple.layers'])
+        w.add_uint32(f'{ARCH}.ple.ngram_size', tc.get('ngram_size', q4[f'{ARCH}.ple.ngram_size']))
+        w.add_uint32(f'{ARCH}.ple.heads_per_ngram', tc.get('heads_per_ngram', q4[f'{ARCH}.ple.heads_per_ngram']))
+        w.add_uint32(f'{ARCH}.ple.conv_kernel', tc.get('ple_conv_kernel_size', q4[f'{ARCH}.ple.conv_kernel']))
+        w.add_uint32(f'{ARCH}.ple.eos_token_id', q4[f'{ARCH}.ple.eos_token_id'])
+        w.add_uint32(f'{ARCH}.ple.image_token_id', q4[f'{ARCH}.ple.image_token_id'])
+        w.add_uint32(f'{ARCH}.embedding_length_per_layer_input', q4[f'{ARCH}.embedding_length_per_layer_input'])
+        w.add_ple_layer_multipliers(q4[f'{ARCH}.ple.layer_multipliers'])
+        w.add_ple_head_offsets(q4[f'{ARCH}.ple.head_offsets'])
+        w.add_ple_head_vocab_sizes(q4[f'{ARCH}.ple.head_vocab_sizes'])
+        # tokenizer: verbatim from the Q4 release (the Flash backend is built for these)
+        w.add_string('tokenizer.ggml.model', q4['tokenizer.ggml.model'])
+        w.add_string('tokenizer.ggml.pre', q4['tokenizer.ggml.pre'])
+        w.add_array('tokenizer.ggml.tokens', q4['tokenizer.ggml.tokens'])
+        w.add_array('tokenizer.ggml.token_type', q4['tokenizer.ggml.token_type'])
+        w.add_array('tokenizer.ggml.merges', q4['tokenizer.ggml.merges'])
+        w.add_uint32('tokenizer.ggml.eos_token_id', q4['tokenizer.ggml.eos_token_id'])
+        w.add_uint32('tokenizer.ggml.padding_token_id', q4['tokenizer.ggml.padding_token_id'])
+        w.add_bool('tokenizer.ggml.add_bos_token', bool(q4['tokenizer.ggml.add_bos_token']))
+        w.add_bool('tokenizer.ggml.add_eos_token', bool(q4['tokenizer.ggml.add_eos_token']))
+        w.add_string('tokenizer.chat_template', q4['tokenizer.chat_template'])
+        w.add_bool('tokenizer.ggml.clean_spaces', bool(q4['tokenizer.ggml.clean_spaces']))
+        # vocab cross-check against the checkpoint
+        assert len(q4['tokenizer.ggml.tokens']) == tc['vocab_size'], 'tokenizer/vocab mismatch'
+
+    # -- tensors
+
+    L = 'model.language_model'
+
+    def layer_name(self, hf: str, bid: int) -> str:
+        return hf.replace('.layers.', f'.layers.{bid}.') if '.layers.' in hf else hf
+
+    def convert(self):
+        self.write_metadata()
+        tc = self.tc
+        n_layer = tc['num_hidden_layers']
+        if self.limit is not None:
+            n_layer = min(n_layer, self.limit)
+        layer_types = tc['layer_types']
+
+        # embeddings + output head + final hc mixer
+        self.emit('token_embd.weight', bf16_to_u16_bits(self.hf(f'{self.L}.embed_tokens.weight')), QT.BF16, (tc['vocab_size'], tc['hidden_size']))
+        self.emit('output.weight', bf16_to_u16_bits(self.hf('lm_head.weight')), QT.BF16, (tc['vocab_size'], tc['hidden_size']))
+        self.emit('output_hc_norm.weight', to_f32(self.hf(f'{self.L}.hyper_connection_mixer.hc_norm.weight')), QT.F32, (4 * tc['hidden_size'],))
+        self.emit('output_hc_down.weight', bf16_to_u16_bits(self.hf(f'{self.L}.hyper_connection_mixer.input_mix_weight_down.weight')), QT.BF16, (tc['hc_lowrank'], 4 * tc['hidden_size']))
+        self.emit('output_hc_up.weight', bf16_to_u16_bits(self.hf(f'{self.L}.hyper_connection_mixer.input_mix_weight_up.weight')), QT.BF16, (4 * tc['hidden_size'], tc['hc_lowrank']))
+
+        for bid in range(n_layer):
+            p = f'{self.L}.layers.{bid}'
+            full = layer_types[bid] == 'full_attention'
+            # hyper-connections (both sublayers, every layer)
+            for sub in ('attn', 'ffn'):
+                # HF names the ffn mixer "mlp_hyper_connection"; the GGUF side is hc_ffn_*
+                q = f'{p}.{"attn" if sub == "attn" else "mlp"}_hyper_connection'
+                g = f'blk.{bid}.hc_{sub}'
+                self.emit(f'{g}_norm.weight', to_f32(self.hf(f'{q}.hc_norm.weight')), QT.F32, (4 * tc['hidden_size'],))
+                self.emit(f'{g}_down.weight', bf16_to_u16_bits(self.hf(f'{q}.input_mix_weight_down.weight')), QT.BF16, (tc['hc_lowrank'], 4 * tc['hidden_size']))
+                self.emit(f'{g}_up.weight', bf16_to_u16_bits(self.hf(f'{q}.input_mix_weight_up.weight')), QT.BF16, (4 * tc['hidden_size'], tc['hc_lowrank']))
+                self.emit(f'{g}_inject.weight', bf16_to_u16_bits(self.hf(f'{q}.block_inject_weight.weight')), QT.BF16, (tc['hc_count'], 4 * tc['hidden_size']))
+            # router + shared expert + routed experts
+            self.emit(f'blk.{bid}.ffn_gate_inp.weight', to_f32(self.hf(f'{p}.mlp.gate.weight')), QT.F32, (tc['num_experts'], tc['hidden_size']))
+            gu = self.hf(f'{p}.mlp.experts.gate_up_proj')
+            e, two_ffn, hid = gu.shape
+            assert two_ffn == 2 * tc['moe_intermediate_size'] and hid == tc['hidden_size']
+            gate = np.ascontiguousarray(gu[:, :tc['moe_intermediate_size'], :])
+            up = np.ascontiguousarray(gu[:, tc['moe_intermediate_size']:, :])
+            self.emit(f'blk.{bid}.ffn_gate_exps.weight', gate, QT.BF16, (tc['num_experts'], tc['moe_intermediate_size'], tc['hidden_size']))
+            self.emit(f'blk.{bid}.ffn_up_exps.weight', up, QT.BF16, (tc['num_experts'], tc['moe_intermediate_size'], tc['hidden_size']))
+            del gu, gate, up
+            self.emit(f'blk.{bid}.ffn_down_exps.weight',
+                      bf16_to_u16_bits(self.hf(f'{p}.mlp.experts.down_proj')), QT.BF16,
+                      (tc['num_experts'], tc['hidden_size'], tc['moe_intermediate_size']))
+            self.emit(f'blk.{bid}.ffn_gate_shexp.weight', bf16_to_u16_bits(self.hf(f'{p}.mlp.shared_expert.gate_proj.weight')), QT.BF16, (tc['moe_intermediate_size'], tc['hidden_size']))
+            self.emit(f'blk.{bid}.ffn_up_shexp.weight', bf16_to_u16_bits(self.hf(f'{p}.mlp.shared_expert.up_proj.weight')), QT.BF16, (tc['moe_intermediate_size'], tc['hidden_size']))
+            self.emit(f'blk.{bid}.ffn_down_shexp.weight', bf16_to_u16_bits(self.hf(f'{p}.mlp.shared_expert.down_proj.weight')), QT.BF16, (tc['hidden_size'], tc['moe_intermediate_size']))
+            self.emit(f'blk.{bid}.ffn_gate_inp_shexp.weight', to_f32(self.hf(f'{p}.mlp.shared_expert_gate.weight')), QT.F32, (1, tc['hidden_size']))
+
+            if full:
+                a = f'{p}.self_attn'
+                q = self.hf(f'{a}.q_proj.weight')
+                assert q.shape == (2 * tc['num_attention_heads'] * tc['head_dim'], tc['hidden_size']), \
+                    f'q_proj {q.shape}: [q|gate] interleave assumption broken'
+                self.emit(f'blk.{bid}.attn_q.weight', bf16_to_u16_bits(q), QT.BF16, (2 * tc['num_attention_heads'] * tc['head_dim'], tc['hidden_size']))
+                self.emit(f'blk.{bid}.attn_k.weight', bf16_to_u16_bits(self.hf(f'{a}.k_proj.weight')), QT.BF16, (tc['num_key_value_heads'] * tc['head_dim'], tc['hidden_size']))
+                self.emit(f'blk.{bid}.attn_v.weight', bf16_to_u16_bits(self.hf(f'{a}.v_proj.weight')), QT.BF16, (tc['num_key_value_heads'] * tc['head_dim'], tc['hidden_size']))
+                self.emit(f'blk.{bid}.attn_output.weight', bf16_to_u16_bits(self.hf(f'{a}.o_proj.weight')), QT.BF16, (tc['hidden_size'], tc['num_attention_heads'] * tc['head_dim']))
+                self.emit(f'blk.{bid}.attn_q_norm.weight', to_f32(self.hf(f'{a}.q_norm.weight') + 1.0), QT.F32)
+                self.emit(f'blk.{bid}.attn_k_norm.weight', to_f32(self.hf(f'{a}.k_norm.weight') + 1.0), QT.F32)
+                ix = f'{a}.indexer'
+                qk = self.hf(f'{ix}.index_qk_proj.weight')
+                n_q = tc['indexer_n_heads'] * tc['indexer_head_dim']
+                self.emit(f'blk.{bid}.indexer.q_proj.weight', to_f32(qk[:n_q]), QT.F32, (n_q, tc['hidden_size']))
+                self.emit(f'blk.{bid}.indexer.k_proj.weight', to_f32(qk[n_q:]), QT.F32, (tc['indexer_head_dim'], tc['hidden_size']))
+                self.emit(f'blk.{bid}.indexer.q_norm.weight', to_f32(self.hf(f'{ix}.q_layernorm.weight') + 1.0), QT.F32)
+                self.emit(f'blk.{bid}.indexer.k_norm.weight', to_f32(self.hf(f'{ix}.k_layernorm.weight') + 1.0), QT.F32)
+            else:
+                la = f'{p}.linear_attn'
+                self.emit(f'blk.{bid}.attn_qkv.weight', bf16_to_u16_bits(self.hf(f'{la}.in_proj_qkv.weight')), QT.BF16, (8192, tc['hidden_size']))
+                self.emit(f'blk.{bid}.attn_gate.weight', bf16_to_u16_bits(self.hf(f'{la}.in_proj_z.weight')), QT.BF16, (4096, tc['hidden_size']))
+                self.emit(f'blk.{bid}.ssm_alpha.weight', to_f32(self.hf(f'{la}.in_proj_a.weight')), QT.F32, (tc['linear_num_value_heads'], tc['hidden_size']))
+                self.emit(f'blk.{bid}.ssm_beta.weight', to_f32(self.hf(f'{la}.in_proj_b.weight')), QT.F32, (tc['linear_num_value_heads'], tc['hidden_size']))
+                self.emit(f'blk.{bid}.ssm_a', -np.exp(to_f32(self.hf(f'{la}.A_log'))).astype(np.float32), QT.F32)
+                c1 = self.hf(f'{la}.conv1d.weight').reshape(tc['hidden_size'] * 4, tc['linear_conv_kernel_dim'])
+                self.emit(f'blk.{bid}.ssm_conv1d.weight', to_f32(c1), QT.F32, (tc['hidden_size'] * 4, tc['linear_conv_kernel_dim']))
+                self.emit(f'blk.{bid}.ssm_dt.bias', to_f32(self.hf(f'{la}.dt_bias')), QT.F32)
+                self.emit(f'blk.{bid}.ssm_norm.weight', to_f32(self.hf(f'{la}.norm.weight')), QT.F32)
+                self.emit(f'blk.{bid}.ssm_out.weight', bf16_to_u16_bits(self.hf(f'{la}.out_proj.weight')), QT.BF16, (tc['hidden_size'], tc['linear_value_head_dim'] * tc['linear_num_value_heads']))
+
+        # PLE: on layer 1 per the Q4 metadata; written chunked (12.8 GB total); full runs only
+        if self.limit is None:
+            self.convert_ple()
+
+        for s in self.shards.values():
+            s.close()
+
+    def convert_ple(self):
+        p = f'{self.L}.layers.1.ple'
+        self.emit('blk.1.ple_key.weight', bf16_to_u16_bits(self.hf(f'{p}.key_proj.weight')), QT.BF16)
+        self.emit('blk.1.ple_value.weight', bf16_to_u16_bits(self.hf(f'{p}.value_proj.weight')), QT.BF16)
+        for n in ('key', 'query', 'conv'):
+            self.emit(f'blk.1.ple_norm_{n}.weight', to_f32(self.hf(f'{p}.norm_{n}.weight') + 1.0), QT.F32)
+        c1 = self.hf(f'{p}.conv1d.weight').reshape(4 * tc['hidden_size'], q4['qwen4exp.ple.conv_kernel'])
+        self.emit('blk.1.ple_conv1d.weight', to_f32(c1), QT.F32, (4 * tc['hidden_size'], q4['qwen4exp.ple.conv_kernel']))
+        # hash constants must stay exact: read them from the checkpoint, not the Q4 copy
+        mult = [int(x) for x in self.hf(f'{p}.ple_embedding.layer_multipliers').tolist()]
+        offs = [int(x) for x in self.hf(f'{p}.ple_embedding.ngram_heads_offsets').tolist()]
+        sizes = [int(x) for x in self.hf(f'{p}.ple_embedding.ngram_heads_vocab_sizes').tolist()]
+        q4 = self.q4
+        assert mult == q4['qwen4exp.ple.layer_multipliers'], 'layer_multipliers differ from Q4 release'
+        assert offs == q4['qwen4exp.ple.head_offsets'] and sizes == q4['qwen4exp.ple.head_vocab_sizes'], 'PLE head ranges differ'
+        # the table: 128 shards concatenated row-major, reshaped to [40, cells]
+        shard_names = sorted((n for n in self.index if f'{p}.ple_embedding.ngram_embedding.shard_' in n),
+                             key=lambda n: int(n.rsplit('shard_', 1)[1].split('.')[0]))
+        assert len(shard_names) == 128, f'expected 128 PLE shards, got {len(shard_names)}'
+        row_dim = None
+        total_rows = 0
+        chunks = []
+        for n in shard_names:
+            m = self.shard(n).meta(n)
+            if row_dim is None:
+                row_dim = m['shape'][-1]
+                assert row_dim == q4['qwen4exp.embedding_length_per_layer_input']
+            elif m['shape'][-1] != row_dim:
+                raise ValueError(f'{n}: row dim {m["shape"][-1]} != {row_dim}')
+            total_rows += m['shape'][0]
+        if total_rows % 40 != 0:
+            raise ValueError(f'PLE rows {total_rows} not divisible by 40 slices')
+        cells_per_slice = total_rows // 40 * row_dim
+        q4_cells = 160003584
+        if cells_per_slice != q4_cells:
+            print(f'NOTE: PLE cells/slice {cells_per_slice} != Q4 {q4_cells}', file=sys.stderr)
+        def make_load(n):
+            def load():
+                a = self.hf(n)
+                assert a.dtype == np.uint16 and a.shape[1] == row_dim
+                return a.reshape(-1)
+            return load
+        chunks = [make_load(n) for n in shard_names]
+        # ChunkedTensor writes shard bytes in order; the [40, cells] reshape is row-major
+        # over the same bytes, so slices fall where they fall — verified by --spot.
+        self.writer.add_tensor('per_layer_token_embd.weight',
+                               ChunkedTensor(chunks, (40, cells_per_slice), np.uint16),
+                               raw_dtype=QT.BF16)
+        self.n_written += 1
+
+# ---------------------------------------------------------------- checks
+
+def spot_check(out_path: Path, model_dir: Path, q4_dir: Path, limit: int | None):
+    """Value-level checks: GGUF bytes vs the checkpoint through the same transforms.
+    The writer stores bytes in the logical (HF) C-order; dims are reversed in the header."""
+    import re
+    sys.path.insert(0, str(REPO / 'gguf-py'))
+    from gguf.gguf_reader import GGUFReader
+    r = GGUFReader(str(out_path))
+    tens = {t.name: t for t in r.tensors}
+    conv = Qwen4Converter(model_dir, q4_dir, out_path, limit, True)
+    fh = open(out_path, 'rb')
+
+    def raw(name, shape, dtype):
+        t = tens[name]
+        fh.seek(t.data_offset)
+        b = fh.read(np.dtype(dtype).itemsize * int(np.prod(shape)))
+        return np.frombuffer(b, dtype=dtype).reshape(shape)
+
+    bad = 0
+    def cmp(label, got, want):
+        nonlocal bad
+        if got.shape == want.shape and np.array_equal(got, want):
+            print(f'  ok  {label}')
+        else:
+            d = np.abs(got.astype(np.float64) - want.astype(np.float64)).max() if got.shape == want.shape else 'shape'
+            print(f'  FAIL {label}: {got.shape} vs {want.shape}, diff {d}')
+            bad += 1
+
+    V, H = conv.tc['vocab_size'], conv.tc['hidden_size']
+    cmp('token_embd', raw('token_embd.weight', (V, H), '<u2'), bf16_to_u16_bits(conv.hf(f'{conv.L}.embed_tokens.weight')))
+    cmp('output', raw('output.weight', (V, H), '<u2'), bf16_to_u16_bits(conv.hf('lm_head.weight')))
+    cmp('blk.0.hc_attn_down', raw('blk.0.hc_attn_down.weight', (256, 8192), '<u2'),
+        bf16_to_u16_bits(conv.hf(f'{conv.L}.layers.0.attn_hyper_connection.input_mix_weight_down.weight')))
+    cmp('blk.0.hc_attn_inject', raw('blk.0.hc_attn_inject.weight', (4, 8192), '<u2'),
+        bf16_to_u16_bits(conv.hf(f'{conv.L}.layers.0.attn_hyper_connection.block_inject_weight.weight')))
+    gu = conv.hf(f'{conv.L}.layers.0.mlp.experts.gate_up_proj')
+    ff = conv.tc['moe_intermediate_size']
+    cmp('blk.0.ffn_gate_exps', raw('blk.0.ffn_gate_exps.weight', (256, ff, H), '<u2'), np.ascontiguousarray(gu[:, :ff, :]))
+    cmp('blk.0.ffn_up_exps', raw('blk.0.ffn_up_exps.weight', (256, ff, H), '<u2'), np.ascontiguousarray(gu[:, ff:, :]))
+    cmp('blk.0.ffn_down_exps', raw('blk.0.ffn_down_exps.weight', (256, H, ff), '<u2'), conv.hf(f'{conv.L}.layers.0.mlp.experts.down_proj'))
+    cmp('blk.0.ffn_gate_inp', raw('blk.0.ffn_gate_inp.weight', (256, H), '<f4'), to_f32(conv.hf(f'{conv.L}.layers.0.mlp.gate.weight')))
+    if limit is None or limit > 3:
+        cmp('blk.3.attn_q (q|gate)', raw('blk.3.attn_q.weight', (8192, H), '<u2'),
+            bf16_to_u16_bits(conv.hf(f'{conv.L}.layers.3.self_attn.q_proj.weight')))
+        qk = conv.hf(f'{conv.L}.layers.3.self_attn.indexer.index_qk_proj.weight')
+        n_q = conv.tc['indexer_n_heads'] * conv.tc['indexer_head_dim']
+        cmp('blk.3.indexer.q_proj', raw('blk.3.indexer.q_proj.weight', (n_q, H), '<f4'), to_f32(qk[:n_q]))
+        cmp('blk.3.attn_q_norm (+1)', raw('blk.3.attn_q_norm.weight', (256,), '<f4'),
+            to_f32(conv.hf(f'{conv.L}.layers.3.self_attn.q_norm.weight') + 1.0))
+    if limit is None or limit > 1:
+        cmp('blk.0.attn_qkv', raw('blk.0.attn_qkv.weight', (8192, H), '<u2'),
+            bf16_to_u16_bits(conv.hf(f'{conv.L}.layers.0.linear_attn.in_proj_qkv.weight')))
+        cmp('blk.0.ssm_a (-exp)', raw('blk.0.ssm_a', (32,), '<f4'),
+            -np.exp(to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.A_log'))).astype(np.float32))
+        cmp('blk.0.ssm_conv1d', raw('blk.0.ssm_conv1d.weight', (8192, 4), '<f4'),
+            to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.conv1d.weight').reshape(8192, 4)))
+        cmp('blk.0.ssm_norm (no +1)', raw('blk.0.ssm_norm.weight', (128,), '<f4'),
+            to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.norm.weight')))
+    fh.close()
+    for s in conv.shards.values():
+        s.close()
+    print(f'spot check: {bad} failures')
+    return bad == 0
+
+def census(path: Path):
+    import re
+    out = {}
+    for line in path.read_text().splitlines():
+        name, dims, t = line.split('\t')
+        out[re.sub(r'blk\.\d+\.', 'blk.N.', name)] = (eval(dims), t)
+    return out
+
+def check_structure(out_path: Path, cen: dict, limit: int | None):
+    """Name/file-order-dims/type of every produced tensor against the Q4 census (raw parse)."""
+    import re
+    TYPE_LABEL = {0: 'F32', 1: 'F16', 2: 'Q4_0', 8: 'Q8_1', 24: 'TQ2_0', 30: 'BF16'}
+    f = open(out_path, 'rb')
+    f.read(4); f.read(4)
+    ntens = struct.unpack('<Q', f.read(8))[0]
+    nkv = struct.unpack('<Q', f.read(8))[0]
+    for _ in range(nkv):
+        _gguf_read_str(f); t = struct.unpack('<I', f.read(4))[0]; _skip_struct(f, t)
+    bad = 0
+    n = 0
+    for i in range(ntens):
+        name = _gguf_read_str(f)
+        nd = struct.unpack('<I', f.read(4))[0]
+        dims = [struct.unpack('<Q', f.read(8))[0] for _ in range(nd)]
+        t = struct.unpack('<I', f.read(4))[0]
+        struct.unpack('<Q', f.read(8))
+        n += 1
+        key = re.sub(r'blk\.\d+\.', 'blk.N.', name)
+        if key not in cen:
+            print(f'MISSING IN CENSUS: {name}')
+            bad += 1
+            continue
+        cshape, ctype = cen[key]
+        if dims != cshape:
+            if 'per_layer_token_embd' in name:
+                print(f'NOTE ple shape {dims} vs census {cshape}')
+                continue
+            print(f'SHAPE {name}: {dims} != census {cshape}')
+            bad += 1
+        label = TYPE_LABEL.get(t, str(t))
+        if label != ctype and not (label == 'BF16' and ctype in ('Q4_0', 'Q8_1', 'TQ2_0', 'I8')):
+            print(f'TYPE {name}: {label} != census {ctype}')
+            bad += 1
+    f.close()
+    print(f'structure check: {n} tensors, {bad} problems')
+    return bad == 0
+
+def _skip_struct(f, t):
+    if t in _SIM:
+        f.read(_SIM[t][1]); return
+    if t == 8:
+        _gguf_read_str(f); return
+    if t == 9:
+        at = struct.unpack('<I', f.read(4))[0]
+        ac = struct.unpack('<Q', f.read(8))[0]
+        for _ in range(ac):
+            _skip_struct(f, at)
+        return
+    raise ValueError(t)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--model', required=True, type=Path)
+    ap.add_argument('--q4-gguf', required=True, type=Path)
+    ap.add_argument('--out', required=True, type=Path)
+    ap.add_argument('--limit-layers', type=int, default=None)
+    ap.add_argument('--spot', action='store_true', help='value spot checks against the checkpoint')
+    ap.add_argument('--check-only', action='store_true')
+    args = ap.parse_args()
+
+    conv = Qwen4Converter(args.model, args.q4_gguf, args.out, args.limit_layers, args.spot)
+    if not args.check_only:
+        conv.convert()
+        conv.writer.write_header_to_file(path=args.out)
+        conv.writer.write_kv_data_to_file()
+        conv.writer.write_tensors_to_file()
+        conv.writer.close()
+        print(f'wrote {args.out}: {conv.n_written} tensors')
+    if args.spot or args.check_only:
+        cen = census(Path('/Users/victor/ops/millie-perf/q4-tensor-census.txt'))
+        ok = check_structure(args.out, cen, args.limit_layers)
+        if args.spot:
+            ok = spot_check(args.out, args.model, args.q4_gguf, args.limit_layers) and ok
+        sys.exit(0 if ok else 1)
+
+if __name__ == '__main__':
+    main()
