@@ -576,6 +576,7 @@ struct HotTurn {
 #if TARGET_OS_IOS
     bool _ipadWidePrefill;
 #endif
+    bool _prefillWithBanks;
     bool _compactExpertBanks;
     int _liveBatchLimit;
     int _prefillThreads;
@@ -626,6 +627,23 @@ struct HotTurn {
         id depth=draftDepthByGpu[family];
         if(![depth isKindOfClass:NSNumber.class] || [depth intValue]<1 || [depth intValue]>4 || [depth doubleValue]!=[depth intValue])
             throw std::invalid_argument("MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU depths must be integers from 1 to 4");
+    }
+    // Deferring the decode banks until after prefill saves memory, but every prefill batch then
+    // streams its experts from storage. The profile can keep the banks during a fresh live prefill
+    // on a Mac GPU family where that is faster and the memory is there.
+    id prefillBanksSetting=env[@"MILLIE_FLASH_PREFILL_WITH_DECODE_BANKS_BY_GPU"];
+    [env removeObjectForKey:@"MILLIE_FLASH_PREFILL_WITH_DECODE_BANKS_BY_GPU"];
+    if(prefillBanksSetting && ![prefillBanksSetting isKindOfClass:NSDictionary.class])
+        throw std::invalid_argument("MILLIE_FLASH_PREFILL_WITH_DECODE_BANKS_BY_GPU must map GPU names to booleans");
+    for(NSString *family in (NSDictionary *)prefillBanksSetting){
+        id keep=((NSDictionary *)prefillBanksSetting)[family];
+        if(![keep isKindOfClass:NSNumber.class] || ([keep intValue]!=0 && [keep intValue]!=1) || [keep doubleValue]!=[keep intValue])
+            throw std::invalid_argument("MILLIE_FLASH_PREFILL_WITH_DECODE_BANKS_BY_GPU values must be true or false");
+#if !TARGET_OS_IOS
+        NSString *gpuName=MTLCreateSystemDefaultDevice().name ?: @"";
+        if([gpuName isEqualToString:family] || [gpuName hasPrefix:[family stringByAppendingString:@" "]])
+            _prefillWithBanks=[keep boolValue] && highMemoryMac();
+#endif
     }
     env[@"PHONE_FLASH_ROUTER"]=[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"flash-router.bin"];
     if(precision){
@@ -1554,7 +1572,7 @@ struct HotTurn {
         }
     }
     const bool canDeferDecodeBanks=layerArchive ||
-        (!resumeHot && !verifying && !_compactExpertBanks && wideQ8Prefill &&
+        (!_prefillWithBanks && !resumeHot && !verifying && !_compactExpertBanks && wideQ8Prefill &&
          !prefixHasArchive && uncachedTokens>=2048);
     const bool boundedLivePrefill=!canDeferDecodeBanks && !resumeHot && highMemoryArchiveProfile && is12GiBIos && wideQ8Prefill &&
         !prefixHasArchive && reused<activeLiveWindow && (stage || (autoPrefill && uncachedTokens>=2048));
