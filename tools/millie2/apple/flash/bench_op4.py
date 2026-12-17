@@ -251,7 +251,8 @@ def run_request(port, messages, max_tokens, pid, logpath, offset, log):
             "decodeExpertBytes", "decodeIOWaitMillis", "decodeRoutingMillis",
             "decodeGPUMillis", "decodeEncodeMillis", "decodeExecMillis",
             "prefillMode", "speculative", "rounds", "proposed", "accepted",
-            "draftDepth", "depthCounts", "verifyMillis", "draftMillis")}
+            "draftDepth", "depthCounts", "verifyMillis", "draftMillis",
+            "prefillPhases", "prefillBatchRows", "prefillGPUMillis")}
     return out, offset
 
 
@@ -335,6 +336,8 @@ def main():
     ap.add_argument("--tag", default=None, help="unique prefix for benchmark prompts")
     ap.add_argument("--only", default=None, help="comma-separated case names (prefill-short,prefill-long,decode-256)")
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the server (repeatable)")
+    ap.add_argument("--long-chars", type=int, default=20000,
+                    help="length of the long prompt in characters (20000 = ~4160 tokens)")
     args = ap.parse_args()
 
     def log(msg):
@@ -375,7 +378,7 @@ def main():
         results = {"server": args.server, "model": args.model, "port": args.port,
                    "runs_requested": args.runs, "cases": {}}
         offset = 0
-        long_prompt = build_long_prompt()
+        long_prompt = build_long_prompt(args.long_chars)
         log(f"long prompt: {len(long_prompt)} chars")
 
         if args.mode in ("bench", "all"):
