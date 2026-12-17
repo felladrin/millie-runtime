@@ -1512,7 +1512,7 @@ struct Sequence {
         cp.n_ubatch=std::max(cp.n_ubatch,7u);
         cp.n_batch=std::max(cp.n_batch,cp.n_ubatch);
     }
-    cp.type_k=cp.type_v=GGML_TYPE_Q8_0;cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
+    cp.type_k=cp.type_v=getenv("PHONE_KV_F16")?GGML_TYPE_F16:GGML_TYPE_Q8_0;cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;  // PHONE_KV_F16: diagnostic
     sequence.ctx=llama_init_from_model(_model,cp);
     if(!sequence.ctx)throw std::runtime_error("Could not open Flash sequence");
     const auto draftStart=Clock::now();
@@ -2030,6 +2030,19 @@ struct Sequence {
     } else {
         while(![self stopRequested] && pos<limit && count<budget){
             forcedClose |= thinking && thinkingTokens>=thinkingBudget;
+            if(count==0 && getenv("PHONE_TOP5")){
+                // Diagnostic: the first reply token's top 5 probabilities, to compare with a reference.
+                const float *logits=llama_get_logits_ith(sequence.ctx,-1);
+                const int vocabSize=llama_vocab_n_tokens(vocab);
+                std::vector<int> order(vocabSize);for(int i=0;i<vocabSize;++i)order[i]=i;
+                std::partial_sort(order.begin(),order.begin()+5,order.end(),[&](int a,int b){return logits[a]>logits[b];});
+                double total=0;for(int i=0;i<vocabSize;++i)total+=std::exp(double(logits[i])-logits[order[0]]);
+                for(int k=0;k<5;++k){
+                    char piece[64];const int n=llama_token_to_piece(vocab,order[k],piece,sizeof(piece)-1,0,true);
+                    printf("top5 rank=%d id=%d p=%.4f logit=%.4f piece=[%.*s]\n",k+1,order[k],std::exp(double(logits[order[k]])-logits[order[0]])/total,logits[order[k]],n>0?n:0,piece);
+                }
+                fflush(stdout);
+            }
             auto id=thinking && forcedClose ? close[0] : llama_sampler_sample(sampler.get(),sequence.ctx,-1);
             if(llama_vocab_is_eog(vocab,id)){
                 if(!thinking)break;
