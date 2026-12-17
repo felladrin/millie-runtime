@@ -73,6 +73,7 @@ extern "C" void phone_fill_dump();
 extern "C" void phone_read_report();
 extern "C" void phone_storage_report();
 extern "C" void phone_async_report();
+extern "C" void phone_router_fill_stats(uint64_t *,uint64_t *);
 
 namespace {
 namespace fs = std::filesystem;
@@ -1754,12 +1755,20 @@ struct Sequence {
     millie2::flash::addSampling(sampler.get(),vocab,sampling);
     struct DecodePhase {
         std::optional<std::string> previousRank;
+        uint64_t fills0=0,bytes0=0;
         DecodePhase(){
             if (const char *rank=getenv("PHONE_FLASH_ACTIVE_RANK")) previousRank=rank;
             setenv("PHONE_GENERATING_RBA","1",1);
             phone_verify_file_mode(3);
+            if(getenv("MILLIE_PHONE_REPORT"))phone_router_fill_stats(&fills0,&bytes0);
         }
         ~DecodePhase(){
+            if(getenv("MILLIE_PHONE_REPORT")){
+                // Measurement only (op4-perf): expert fills during decode only.
+                uint64_t fills=0,bytes=0;phone_router_fill_stats(&fills,&bytes);
+                printf("decode_fills=%llu decode_fill_bytes=%llu\n",
+                       (unsigned long long)(fills-fills0),(unsigned long long)(bytes-bytes0));
+            }
             unsetenv("PHONE_GENERATING_RBA");
             if (previousRank) setenv("PHONE_FLASH_ACTIVE_RANK",previousRank->c_str(),1);
             else unsetenv("PHONE_FLASH_ACTIVE_RANK");

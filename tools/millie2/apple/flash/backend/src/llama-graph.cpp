@@ -797,6 +797,12 @@ extern "C" void phone_verify_file_mode(int mode){
 }
 static std::atomic<uint64_t> phone_disk_bytes{0};
 extern "C" uint64_t phone_pread_bytes(){return phone_disk_bytes.load(std::memory_order_relaxed);}
+// Measurement only (op4-perf): cumulative expert slot fills for decode-delta reads.
+extern "C" void phone_router_fill_stats(uint64_t *fills,uint64_t *bytes){
+    uint64_t f=0,b=0;
+    for(auto &state:phone_router_layers){f+=state.copied;b+=state.bytes_copied;}
+    *fills=f;*bytes=b;
+}
 void phone_register_source(const void * addr,size_t len,int fd) {
     char path[PATH_MAX];
     GGML_ASSERT(fcntl(fd,F_GETPATH,path)==0);
