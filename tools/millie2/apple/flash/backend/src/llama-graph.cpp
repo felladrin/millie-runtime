@@ -1939,7 +1939,11 @@ extern "C" void phone_begin_seeded_prompt(const llama_model *model,const uint8_t
             int physical=std::min(capacity,int(s.slot_owner.size()));
             if(const char *mode=getenv("PHONE_INITIAL_IO")){
                 int lanes=std::clamp(atoi(mode),1,16);
-                for(int j=0;j<3;++j)GGML_ASSERT(s.weights[j] && s.banks[j] && s.weights[j]->type==GGML_TYPE_Q4_0 && s.banks[j]->type==GGML_TYPE_Q4_0);
+                // The lanes copy expert bytes verbatim, so any type works when the bank keeps the
+                // file's type. The Q4_0-only slot layouts (tiled/major down, interleaved gate) are
+                // enabled only for Q4_0 weights in phone_allocate_bank_storage.
+                for(int j=0;j<3;++j)GGML_ASSERT(s.weights[j] && s.banks[j] && s.banks[j]->type==s.weights[j]->type &&
+                                                (s.weights[j]->type==GGML_TYPE_Q4_0 || !(s.tiled_down || s.major_down || s.interleaved_gate)));
                 GGML_ASSERT(!s.weights[3] && !getenv("PHONE_TILE_EXPERTS"));
                 phone_initial_io job{s.weights,s.banks,std::vector<int>(order.begin(),order.begin()+physical),physical,lanes,
                                      s.combined_gate_up!=nullptr,s.interleaved_gate,s.major_down,s.tiled_down,{},{}};
