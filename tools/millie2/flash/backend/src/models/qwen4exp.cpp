@@ -214,16 +214,31 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
 
         // the converter pads the table; a model synthesised from metadata has no tensor to ask
         const std::string ple_name = tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "weight").str();
+        // q2 packs 128 PLE values into 40 I8 bytes per row (32 bytes of 2-bit codes + four fp16
+        // group scales). That width exists only for that format; any other table (a lossless
+        // BF16 one, say) keeps its real row width, and any other shape is an error, not a guess.
+        int64_t ple_width = getenv("PHONE_FLASH_ROUTER") ? 40 : hparams.ple_head_dim;
         if (const auto * ple_w = ml.get_weight(ple_name.c_str())) {
             if (ple_w->tensor->ne[1] < ple_rows) {
                 throw std::runtime_error(format("%s has %" PRId64 " rows, too few for the PLE head ranges (%" PRId64 ")",
                                                 ple_name.c_str(), ple_w->tensor->ne[1], ple_rows));
             }
             ple_rows = ple_w->tensor->ne[1];
+            const bool q2_table = ple_w->tensor->type == GGML_TYPE_I8 && ple_w->tensor->ne[0] == 40;
+            if (q2_table && getenv("PHONE_FLASH_ROUTER")) {
+                ple_width = 40;
+            } else if (ple_w->tensor->ne[0] == hparams.ple_head_dim) {
+                ple_width = hparams.ple_head_dim;
+            } else {
+                throw std::runtime_error(format(
+                    "%s: unexpected PLE table [%" PRId64 ", %" PRId64 "] of type %s; expected the q2 [40, *] I8 layout or a %zu-wide row table",
+                    ple_name.c_str(), ple_w->tensor->ne[0], ple_w->tensor->ne[1],
+                    ggml_type_name(ple_w->tensor->type), hparams.ple_head_dim));
+            }
         }
 
         per_layer_tok_embd = create_tensor(tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "weight"),
-                                           { getenv("PHONE_FLASH_ROUTER") ? 40 : hparams.ple_head_dim, ple_rows }, TENSOR_READ_LAZY);
+                                           { ple_width, ple_rows }, TENSOR_READ_LAZY);
         // an FP8 table keeps its checkpoint bytes, so its per-tensor scale is applied after the gather
         per_layer_tok_embd_s = create_tensor(tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "scale"), { 1 }, TENSOR_NOT_REQUIRED);
         if (per_layer_tok_embd_s && per_layer_tok_embd_s->type != GGML_TYPE_F32) {
