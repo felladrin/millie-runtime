@@ -146,6 +146,56 @@ def to_f32(a: np.ndarray) -> np.ndarray:
 def T2(a):
     return np.ascontiguousarray(a.T)
 
+# PLE hash constants, derived exactly as transformers does (modeling_qwen4_exp.py @ main,
+# fetched 2026-12-17): the checkpoint's layer_multipliers/ngram_heads_* buffers are dummies
+# the init hook overwrites; the effective constants are functions of the config. Verified
+# bit-for-bit against the Q4 release metadata (op5-stbl.md, FRAGO 1).
+_MASK64 = (1 << 64) - 1
+_GAMMA = 0x9E3779B97F4A7C15
+_M1 = 0xBF58476D1CE4E5B9
+_M2 = 0x94D049BB133111EB
+_PRIME1 = 10007
+
+def _splitmix64(v: int) -> int:
+    v = (v + _GAMMA) & _MASK64
+    v = ((v ^ (v >> 30)) * _M1) & _MASK64
+    v = ((v ^ (v >> 27)) * _M2) & _MASK64
+    return (v ^ (v >> 31)) & _MASK64
+
+def derive_ple(tc: dict, q4: dict) -> dict:
+    import math
+    ple_ids = tc['ple_layer_ids']
+    if len(ple_ids) != 1:
+        raise ValueError(f'v1 supports one PLE layer, config has {ple_ids}')
+    layer = ple_ids[0] - 1  # 1-based in the config
+    if [layer] != q4['qwen4exp.ple.layers']:
+        raise ValueError(f'ple layer {layer} != Q4 metadata {q4["qwen4exp.ple.layers"]}')
+    seed = tc.get('seed', 1234)  # transformers Qwen4ExpTextConfig default
+    mult_max = ((1 << 63) - 1) // tc['vocab_size']
+    half = max(1, mult_max // 2)
+    base = seed + _PRIME1 * 0  # ple_layer_index 0 for the single PLE layer
+    mult = [2 * (_splitmix64(base + _GAMMA * (i + 1)) % half) + 1 for i in range(tc['ngram_size'])]
+    def is_prime(n):
+        if n < 2:
+            return False
+        if n % 2 == 0:
+            return n == 2
+        return all(n % d for d in range(3, math.isqrt(n) + 1, 2))
+    sizes, offs, tot = [], [], 0
+    for i in range((tc['ngram_size'] - 1) * tc['heads_per_ngram']):
+        p = tc['ngram_vocab_size_base'] - 1
+        for _ in range(i + 1):
+            p += 1
+            while not is_prime(p):
+                p += 1
+        sizes.append(p)
+        offs.append(tot)
+        tot += p
+    if mult != q4['qwen4exp.ple.layer_multipliers'] or sizes != q4['qwen4exp.ple.head_vocab_sizes'] \
+            or offs != q4['qwen4exp.ple.head_offsets']:
+        raise ValueError('derived PLE constants differ from the Q4 release metadata — config drift, stop')
+    return {'mult': mult, 'sizes': sizes, 'offs': offs, 'rows': tot, 'layer': layer}
+
 def _gate_up(conv, gu_name: str, ff: int, part: int) -> np.ndarray:
     a = conv.hf(gu_name)
     return bf16_to_u16_bits(np.ascontiguousarray(a[:, part * ff:(part + 1) * ff, :]))
@@ -166,6 +216,7 @@ class Qwen4Converter:
         self.writer = GGUFWriter(out, ARCH)
         self.spot_checks: list[tuple[str, str, np.ndarray]] = []  # (gguf name, hf name, expected)
         self.n_written = 0
+        self.ple: dict | None = None
 
     def shard(self, name: str) -> Safetensors:
         f = self.index[name]
@@ -262,16 +313,17 @@ class Qwen4Converter:
         w.add_array(f'{ARCH}.attention.compress_ratios',
                     [0 if t == 'linear_attention' else tc['indexer_compress_ratio'] for t in layer_types])
         # PLE constants: the Q4 release values, verified against the checkpoint at emit time
-        w.add_array(f'{ARCH}.ple.layers', q4[f'{ARCH}.ple.layers'])
+        w.add_array(f'{ARCH}.ple.layers', [self.ple['layer']])
         w.add_uint32(f'{ARCH}.ple.ngram_size', tc.get('ngram_size', q4[f'{ARCH}.ple.ngram_size']))
         w.add_uint32(f'{ARCH}.ple.heads_per_ngram', tc.get('heads_per_ngram', q4[f'{ARCH}.ple.heads_per_ngram']))
         w.add_uint32(f'{ARCH}.ple.conv_kernel', tc.get('ple_conv_kernel_size', q4[f'{ARCH}.ple.conv_kernel']))
         w.add_uint32(f'{ARCH}.ple.eos_token_id', q4[f'{ARCH}.ple.eos_token_id'])
         w.add_uint32(f'{ARCH}.ple.image_token_id', q4[f'{ARCH}.ple.image_token_id'])
         w.add_uint32(f'{ARCH}.embedding_length_per_layer_input', q4[f'{ARCH}.embedding_length_per_layer_input'])
-        w.add_ple_layer_multipliers(q4[f'{ARCH}.ple.layer_multipliers'])
-        w.add_ple_head_offsets(q4[f'{ARCH}.ple.head_offsets'])
-        w.add_ple_head_vocab_sizes(q4[f'{ARCH}.ple.head_vocab_sizes'])
+        ple = self.ple
+        w.add_ple_layer_multipliers(ple['mult'])
+        w.add_ple_head_offsets(ple['offs'])
+        w.add_ple_head_vocab_sizes(ple['sizes'])
         # tokenizer: verbatim from the Q4 release (the Flash backend is built for these)
         w.add_string('tokenizer.ggml.model', q4['tokenizer.ggml.model'])
         w.add_string('tokenizer.ggml.pre', q4['tokenizer.ggml.pre'])
@@ -295,6 +347,7 @@ class Qwen4Converter:
         return hf.replace('.layers.', f'.layers.{bid}.') if '.layers.' in hf else hf
 
     def convert(self):
+        self.ple = derive_ple(self.tc, self.q4)
         self.write_metadata()
         tc = self.tc
         n_layer = tc['num_hidden_layers']
@@ -409,19 +462,20 @@ class Qwen4Converter:
         tc = self.tc
         p = f'{self.L}.layers.1.ple'
         q4 = self.q4
-        self.emit('blk.1.ple_key.weight', QT.BF16, None, lambda: bf16_to_u16_bits(self.hf(f'{p}.key_proj.weight')))
-        self.emit('blk.1.ple_value.weight', QT.BF16, None, lambda: bf16_to_u16_bits(self.hf(f'{p}.value_proj.weight')))
+        H = tc['hidden_size']
+        self.emit('blk.1.ple_key.weight', QT.BF16, self.shard(f'{p}.key_proj.weight').meta(f'{p}.key_proj.weight')['shape'],
+                  lambda: bf16_to_u16_bits(self.hf(f'{p}.key_proj.weight')))
+        self.emit('blk.1.ple_value.weight', QT.BF16, self.shard(f'{p}.value_proj.weight').meta(f'{p}.value_proj.weight')['shape'],
+                  lambda: bf16_to_u16_bits(self.hf(f'{p}.value_proj.weight')))
         for n in ('key', 'query', 'conv'):
-            self.emit(f'blk.1.ple_norm_{n}.weight', QT.F32, None,
+            self.emit(f'blk.1.ple_norm_{n}.weight', QT.F32, (4 * H,),
                       lambda n=n: to_f32(self.hf(f'{p}.norm_{n}.weight') + 1.0))
-        self.emit('blk.1.ple_conv1d.weight', QT.F32, None,
-                  lambda: to_f32(self.hf(f'{p}.conv1d.weight').reshape(4 * tc['hidden_size'], q4['qwen4exp.ple.conv_kernel'])))
-        # hash constants must stay exact: read them from the checkpoint, not the Q4 copy
-        mult = [int(x) for x in self.hf(f'{p}.ple_embedding.layer_multipliers').tolist()]
-        offs = [int(x) for x in self.hf(f'{p}.ple_embedding.ngram_heads_offsets').tolist()]
-        sizes = [int(x) for x in self.hf(f'{p}.ple_embedding.ngram_heads_vocab_sizes').tolist()]
-        assert mult == q4['qwen4exp.ple.layer_multipliers'], 'layer_multipliers differ from Q4 release'
-        assert offs == q4['qwen4exp.ple.head_offsets'] and sizes == q4['qwen4exp.ple.head_vocab_sizes'], 'PLE head ranges differ'
+        self.emit('blk.1.ple_conv1d.weight', QT.F32, (4 * H, q4['qwen4exp.ple.conv_kernel']),
+                  lambda: to_f32(self.hf(f'{p}.conv1d.weight').reshape(4 * H, q4['qwen4exp.ple.conv_kernel'])))
+        # the checkpoint's ple_embedding.layer_multipliers/ngram_heads_* tensors are dummies the
+        # transformers init hook overwrites; the real constants are derived (derive_ple, checked
+        # against the Q4 release metadata). The table rows were assigned with those constants.
+        ple = self.ple
         # the table: 128 shards concatenated row-major, lossless BF16, streamed at write time
         shard_names = sorted((n for n in self.index if f'{p}.ple_embedding.ngram_embedding.shard_' in n),
                              key=lambda n: int(n.rsplit('shard_', 1)[1].split('.')[0]))
@@ -436,7 +490,7 @@ class Qwen4Converter:
             elif m['shape'][-1] != row_dim:
                 raise ValueError(f'{n}: row dim {m["shape"][-1]} != {row_dim}')
             total_rows += m['shape'][0]
-        head_max = max(o + s for o, s in zip(offs, sizes))
+        head_max = max(o + s for o, s in zip(ple['offs'], ple['sizes']))
         if total_rows < head_max:
             raise ValueError(f'PLE rows {total_rows} < head space {head_max}')
         def make_load(n):
