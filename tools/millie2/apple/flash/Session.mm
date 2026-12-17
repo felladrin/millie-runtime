@@ -46,6 +46,7 @@ extern "C" int millie_flash_open_prefix(llama_context *,const char *,const llama
 extern "C" bool millie_flash_save_prefix(llama_context *,const llama_token *,int);
 extern "C" int millie_flash_prefix_live_rows(const char *,size_t);
 extern "C" void phone_history_reset();
+extern "C" void phone_admission_stats(unsigned *,unsigned *,unsigned *);
 extern "C" void phone_release_prompt_workspace(llama_context *);
 extern "C" uint64_t phone_release_prefill_layer_archive();
 extern "C" void phone_finish_seed_copies();
@@ -2046,6 +2047,8 @@ struct Sequence {
     phone_routing_cost(&waitEnd,&routeEnd,&trafficEnd);
     uint64_t encodeEnd=0,gpuEnd=0,execEnd=0;
     phone_pipeline_times(&encodeEnd,&gpuEnd,&execEnd);
+    // Cumulative expert-slot hits and fills since load; read-only, for cache hit rates in runs.
+    if(getenv("PHONE_SLOT_STATS")){unsigned predictions=0,reads=0,finals=0;phone_admission_stats(&predictions,&reads,&finals);fflush(stdout);}
     bool cleanSequence=true;
     if (!hasVision && replyText && count>0 && pending.empty() && !_cancelled) {
         // The UI serializes the assistant message again before saving. Use the
