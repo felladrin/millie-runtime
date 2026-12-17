@@ -394,12 +394,10 @@ class Qwen4Converter:
             elif m['shape'][-1] != row_dim:
                 raise ValueError(f'{n}: row dim {m["shape"][-1]} != {row_dim}')
             total_rows += m['shape'][0]
-        if total_rows % 40 != 0:
-            raise ValueError(f'PLE rows {total_rows} not divisible by 40 slices')
-        cells_per_slice = total_rows // 40 * row_dim
-        q4_cells = 160003584
-        if cells_per_slice != q4_cells:
-            print(f'NOTE: PLE cells/slice {cells_per_slice} != Q4 {q4_cells}', file=sys.stderr)
+        # the loader indexes rows by the head space (max offset+size below); the table must cover it
+        head_max = max(o + s for o, s in zip(q4['qwen4exp.ple.head_offsets'], q4['qwen4exp.ple.head_vocab_sizes']))
+        if total_rows < head_max:
+            raise ValueError(f'PLE rows {total_rows} < head space {head_max}')
         def make_load(n):
             def load():
                 a = self.hf(n)
@@ -407,10 +405,10 @@ class Qwen4Converter:
                 return a.reshape(-1)
             return load
         chunks = [make_load(n) for n in shard_names]
-        # ChunkedTensor writes shard bytes in order; the [40, cells] reshape is row-major
-        # over the same bytes, so slices fall where they fall — verified by --spot.
+        # Lossless BF16, logical [rows, 128]; the writer reverses dims, so the file carries
+        # [128, rows] — the width the loader's gate expects for a non-q2 table (qwen4exp.cpp).
         self.writer.add_tensor('per_layer_token_embd.weight',
-                               ChunkedTensor(chunks, (40, cells_per_slice), np.uint16),
+                               ChunkedTensor(chunks, (total_rows, row_dim), np.uint16),
                                raw_dtype=QT.BF16)
         self.n_written += 1
 
@@ -512,10 +510,14 @@ def check_structure(out_path: Path, cen: dict, limit: int | None):
             bad += 1
             continue
         cshape, ctype = cen[key]
+        if 'per_layer_token_embd' in name:
+            # gate check: the loader accepts [40,*] I8 (q2) or [128,*] (real width); a lossless
+            # build must be the latter with the full 160003584-row head space.
+            if dims != [128, 160003584]:
+                print(f'PLE GATE {name}: dims {dims} != [128, 160003584] — the loader would reject this')
+                bad += 1
+            continue
         if dims != cshape:
-            if 'per_layer_token_embd' in name:
-                print(f'NOTE ple shape {dims} vs census {cshape}')
-                continue
             print(f'SHAPE {name}: {dims} != census {cshape}')
             bad += 1
         label = TYPE_LABEL.get(t, str(t))
@@ -539,15 +541,68 @@ def _skip_struct(f, t):
         return
     raise ValueError(t)
 
+def selftest_ple(out_path: Path):
+    """Synthetic PLE table through the ChunkedTensor path: order, orientation, values.
+    No model needed: four fake shards of random BF16 bits, written and read back."""
+    import tempfile
+    rng = np.random.default_rng(7)
+    shards = []
+    for s in range(4):
+        rows = 100 + 37 * s
+        a = rng.integers(0, 1 << 16, size=(rows, 128), dtype=np.uint64).astype(np.uint16)
+        if s == 0:  # edge bits: zeros, infinities, NaNs, denormals must survive verbatim
+            a[0, :] = [0x0000, 0x7f00, 0xff00, 0x7f80, 0xff80, 0x0001, 0x8000, 0x7bff] * 16
+        shards.append(a)
+    total = sum(a.shape[0] for a in shards)
+    def make(a):
+        def load():
+            return a.reshape(-1)
+        return load
+    w = GGUFWriter(out_path, ARCH)
+    w.add_tensor('per_layer_token_embd.weight', ChunkedTensor([make(a) for a in shards], (total, 128), np.uint16),
+                 raw_dtype=QT.BF16)
+    w.write_header_to_file(path=out_path)
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    # read back: file dims must be [128, total] (writer reverses), values in shard order
+    sys.path.insert(0, str(REPO / 'gguf-py'))
+    from gguf.gguf_reader import GGUFReader
+    r = GGUFReader(str(out_path))
+    t = r.tensors[0]
+    # this GGUFReader reports file-order dims (no un-reversal); the file carries [128, total]
+    assert list(int(d) for d in t.shape) == [128, total], f'reader shape {t.shape}'
+    got = np.memmap(str(out_path), mode='r', offset=t.data_offset, dtype='<u2',
+                    shape=(total, 128)).copy()
+    want = np.concatenate(shards, axis=0)
+    assert np.array_equal(got, want), 'PLE chunk order or values broken'
+    # the q2 gate in the loader reads ne[0]==40 for I8; a BF16 table must expose 128
+    f = open(out_path, 'rb'); f.read(4); f.read(4)
+    nt = struct.unpack('<Q', f.read(8))[0]; nk = struct.unpack('<Q', f.read(8))[0]
+    for _ in range(nk):
+        _gguf_read_str(f); tt = struct.unpack('<I', f.read(4))[0]; _skip_struct(f, tt)
+    name = _gguf_read_str(f); nd = struct.unpack('<I', f.read(4))[0]
+    dims = [struct.unpack('<Q', f.read(8))[0] for _ in range(nd)]
+    f.close()
+    assert dims == [128, total], f'file-order dims {dims} != [128, {total}]'
+    print(f'ple selftest ok: {total} rows, file dims {dims}, edge bits preserved, shard order preserved')
+    return True
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--model', required=True, type=Path)
-    ap.add_argument('--q4-gguf', required=True, type=Path)
-    ap.add_argument('--out', required=True, type=Path)
+    ap.add_argument('--model', type=Path)
+    ap.add_argument('--q4-gguf', type=Path)
+    ap.add_argument('--out', type=Path)
     ap.add_argument('--limit-layers', type=int, default=None)
     ap.add_argument('--spot', action='store_true', help='value spot checks against the checkpoint')
     ap.add_argument('--check-only', action='store_true')
+    ap.add_argument('--selftest-ple', action='store_true', help='synthetic PLE write/read test, no model needed')
     args = ap.parse_args()
+
+    if args.selftest_ple:
+        sys.exit(0 if selftest_ple(Path('/tmp/qwen4-ple-selftest.gguf')) else 1)
+    if args.model is None or args.q4_gguf is None or args.out is None:
+        ap.error('--model, --q4-gguf and --out are required for conversion')
 
     conv = Qwen4Converter(args.model, args.q4_gguf, args.out, args.limit_layers, args.spot)
     if not args.check_only:
