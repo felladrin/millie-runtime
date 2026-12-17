@@ -6611,8 +6611,17 @@ int ggml_metal_op_flash_attn_ext(ggml_metal_op_t ctx, int idx) {
         ggml_metal_encoder_dispatch_threadgroups(enc, (ne01 + nqptg - 1)/nqptg, ne02, ne03, 32, nsg, 1);
     } else if (!use_sparse && !ggml_metal_op_flash_attn_ext_use_vec(op)) {
         // half8x8 kernel
-        const int nqptg = OP_FLASH_ATTN_EXT_NQPSG; // queries per threadgroup
         const int ncpsg = OP_FLASH_ATTN_EXT_NCPSG; // cache values per simdgroup
+
+        // PHONE_FA_NQ16=1: 16 queries per threadgroup, as two 8-row tiles that share each K/V load.
+        // Only for F16 K and V in the kernel (the quantized-cache branches handle one 8-row tile)
+        // and only when the threadgroup memory of 16 queries fits the device.
+        const bool kv_f16_kernel = use_kv_f16 ||
+            (op->src[1]->type == GGML_TYPE_F16 && op->src[2]->type == GGML_TYPE_F16);
+        const size_t smem_q16 = GGML_PAD(16*(ne00 + 2*GGML_PAD(ne20, 64) + 4*ncpsg)*sizeof(ggml_fp16_t), 16);
+        const bool q16 = getenv("PHONE_FA_NQ16") && atoi(getenv("PHONE_FA_NQ16")) == 1 &&
+            kv_f16_kernel && ne00 < 512 && smem_q16 <= props_dev->max_theadgroup_memory_size;
+        const int nqptg = q16 ? 16 : OP_FLASH_ATTN_EXT_NQPSG; // queries per threadgroup
 
         GGML_ASSERT(nqptg <= 32);
         GGML_ASSERT(nqptg  % 8  == 0);
@@ -6748,7 +6757,7 @@ int ggml_metal_op_flash_attn_ext(ggml_metal_op_t ctx, int idx) {
             /*.logit_softcap =*/ logit_softcap,
         };
 
-        auto pipeline = ggml_metal_library_get_pipeline_flash_attn_ext(lib, op, has_mask, has_sinks, has_bias, has_scap, has_kvpad, nsg, use_kv_f16, ns10, ns20);
+        auto pipeline = ggml_metal_library_get_pipeline_flash_attn_ext(lib, op, has_mask, has_sinks, has_bias, has_scap, has_kvpad, nsg, nqptg, use_kv_f16, ns10, ns20);
 
         ggml_metal_encoder_set_pipeline(enc, pipeline);
         ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
