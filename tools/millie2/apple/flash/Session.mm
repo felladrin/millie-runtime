@@ -12,6 +12,7 @@
 #include <os/proc.h>
 #endif
 #include "Model.hpp"
+#include "ExpertBias.hpp"
 #include "backend/src/models/flash-residency.h"
 #include "../../flash/Sampler.hpp"
 #include "ggml-cpu.h"
@@ -716,6 +717,11 @@ struct Sequence {
             env[key]=[NSString stringWithFormat:@"%@",value];
         }
     }
+    NSString *configuredBias=env[@"PHONE_BIAS"];
+    const auto expertBias=millie2::flash::expertBias(
+        configuredBias?std::optional<std::string>(configuredBias.UTF8String):std::nullopt,
+        profileOverrides[@"PHONE_BIAS"]!=nil,millie2::flash::routedExpertType(path.fileSystemRepresentation));
+    if(expertBias)env[@"PHONE_BIAS"]=@(expertBias->c_str());
     for(NSString *key in env){
         const char *name=key.UTF8String;
         saveEnvironment(name);
@@ -727,6 +733,10 @@ struct Sequence {
     fs::path first(path.fileSystemRepresentation);
     _cache=cache.fileSystemRepresentation;
     if(env[@"PHONE_FLASH_ONE_EXEMPT"])_cache/="bias1.5-one-exempt";
+    // Saved prefixes hold K/V computed under one routing bias. Each folder above implies
+    // its bias (0.5 from the stock profile, 1.5 with one exempt); keep any other bias apart.
+    if(expertBias && std::strtod(expertBias->c_str(),nullptr)!=(env[@"PHONE_FLASH_ONE_EXEMPT"]?1.5:0.5))
+        _cache/="bias"+*expertBias;
     if(_bf16Prefill)_cache/="bf16-wide-v1";
     // Automatic batching extends the ordinary Q8 cache. Keep the legacy
     // wide-only namespace for installations that explicitly selected it.

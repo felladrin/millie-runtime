@@ -62,3 +62,10 @@ target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-ar
 target_link_libraries(${target} PRIVATE llama ggml ggml-cpu ggml-metal ggml-blas
     "-framework Foundation" "-framework Metal" "-framework Accelerate")
 install(FILES backend/LICENSE DESTINATION share/millie2/flash)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_executable(millie-flash-bias-check EXCLUDE_FROM_ALL tests/expert-bias-check.cpp)
+    target_compile_features(millie-flash-bias-check PRIVATE cxx_std_17)
+    target_compile_definitions(millie-flash-bias-check PRIVATE
+        MILLIE_FLASH_PROFILE="${CMAKE_CURRENT_SOURCE_DIR}/metal-profile.json")
+    target_link_libraries(millie-flash-bias-check PRIVATE llama ggml)
+endif()
