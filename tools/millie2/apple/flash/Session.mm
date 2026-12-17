@@ -7,8 +7,8 @@
 #include "mtmd.h"
 #include "mtmd-helper.h"
 #endif
-#if TARGET_OS_IOS
 #import <Metal/Metal.h>
+#if TARGET_OS_IOS
 #include <sys/utsname.h>
 #include <os/proc.h>
 #endif
@@ -615,6 +615,18 @@ struct HotTurn {
     // An NSNull value removes the key.
     NSDictionary *profileOverrides=[env[@"MILLIE_OVERRIDES"] isKindOfClass:NSDictionary.class]?env[@"MILLIE_OVERRIDES"]:nil;
     [env removeObjectForKey:@"MILLIE_OVERRIDES"];
+    // The best DFlash draft depth depends on the chip, so the profile maps a Mac GPU
+    // family (the Metal device name, or its prefix before a space) to a depth.
+    id draftDepthSetting=env[@"MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU"];
+    [env removeObjectForKey:@"MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU"];
+    if(draftDepthSetting && ![draftDepthSetting isKindOfClass:NSDictionary.class])
+        throw std::invalid_argument("MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU must map GPU names to depths");
+    NSDictionary *draftDepthByGpu=draftDepthSetting;
+    for(NSString *family in draftDepthByGpu){
+        id depth=draftDepthByGpu[family];
+        if(![depth isKindOfClass:NSNumber.class] || [depth intValue]<1 || [depth intValue]>4 || [depth doubleValue]!=[depth intValue])
+            throw std::invalid_argument("MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU depths must be integers from 1 to 4");
+    }
     env[@"PHONE_FLASH_ROUTER"]=[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"flash-router.bin"];
     if(precision){
         if(![precision isEqualToString:@"bf16"] && ![precision isEqualToString:@"q8"])
@@ -824,6 +836,13 @@ struct HotTurn {
         _draftPath=draftPath;
         _draftIdentity=draftFileIdentity(draftPath);
         _draftDepth=4;
+#if !TARGET_OS_IOS
+        NSString *gpuName=MTLCreateSystemDefaultDevice().name ?: @"";
+        for(NSString *family in draftDepthByGpu){
+            if([gpuName isEqualToString:family] || [gpuName hasPrefix:[family stringByAppendingString:@" "]])
+                _draftDepth=[draftDepthByGpu[family] intValue];
+        }
+#endif
         if (const char *setting=getenv("MILLIE_FLASH_DFLASH_DRAFT_TOKENS")) {
             _customDraftDepth=true;
             char *end=nullptr;

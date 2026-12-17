@@ -128,10 +128,16 @@ to a compatible DFlash2 GGUF before loading Flash Preview.
 DF_MODEL=/path/to/dflash2-q8.gguf bin/millie-chat /path/to/Millie-2-Flash-preview
 ```
 
-DFlash defaults to four proposals per round. High-memory iPhones use
+DFlash defaults to four proposals per round. On a Mac, the Metal profile's
+`MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU` maps a GPU family to its own
+count: the Metal device name, or its prefix before a space, so `"Apple M1"`
+covers the M1, M1 Pro, M1 Max and M1 Ultra. The bundled profile uses two
+proposals on M1 GPUs, where that decodes faster; other chips keep four
+until measured. High-memory iPhones use
 raw decode by default when resuming a prefix of at least one million
 tokens. Set `MILLIE_FLASH_DFLASH_DRAFT_TOKENS` to an integer
-from 1 to 4 to change the proposal count. The target samples using the
+from 1 to 4 to change the proposal count; it takes precedence over the
+profile. The target samples using the
 request settings. Positive thinking budgets use ordinary generation. A
 matching draft state can resume alongside the target prefix. A target-only
 million-token prefix can rebuild draft state from at least 2,048 new tokens.
