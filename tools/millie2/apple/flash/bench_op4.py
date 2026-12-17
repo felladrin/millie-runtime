@@ -336,6 +336,9 @@ def main():
     ap.add_argument("--tag", default=None, help="unique prefix for benchmark prompts")
     ap.add_argument("--only", default=None, help="comma-separated case names (prefill-short,prefill-long,decode-256)")
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the server (repeatable)")
+    ap.add_argument("--correct-long-chars", type=int, default=0,
+                    help="correct mode: also greedy-decode 128 tokens after a long prompt of this many chars "
+                         "(fixed text, so every arm sees the same prompt; use a separate --cache per arm)")
     ap.add_argument("--long-chars", type=int, default=20000,
                     help="length of the long prompt in characters (20000 = ~4160 tokens)")
     args = ap.parse_args()
@@ -418,6 +421,16 @@ def main():
                 log(f"correctness {i+1}: {len(r['content'] or '')} chars, finish={r['finish_reason']}")
                 correct.append({"prompt": prompt, "content": r["content"],
                                 "finish_reason": r["finish_reason"]})
+            if args.correct_long_chars:
+                prompt = (build_long_prompt(args.correct_long_chars)
+                          + "\n\nSummarize the text above in three sentences.")
+                r, offset = run_request(args.port, [{"role": "user", "content": prompt}],
+                                        128, proc.pid, logpath, offset, log)
+                log(f"correctness long: prompt={r['prompt_tokens']} reused={r['cached_tokens']} "
+                    f"{len(r['content'] or '')} chars, finish={r['finish_reason']}")
+                correct.append({"prompt": f"long {args.correct_long_chars} chars + summarize",
+                                "prompt_tokens": r["prompt_tokens"], "cached_tokens": r["cached_tokens"],
+                                "content": r["content"], "finish_reason": r["finish_reason"]})
             results["correctness"] = correct
         with open(args.out, "w") as f:
             json.dump(results, f, indent=1)
