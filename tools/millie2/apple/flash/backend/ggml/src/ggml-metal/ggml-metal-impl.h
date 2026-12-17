@@ -135,7 +135,7 @@
 #define FC_GROUP_NORM                  2500
 
 // op-specific constants
-#define OP_FLASH_ATTN_EXT_NQPSG 8
+#define OP_FLASH_ATTN_EXT_NQPSG 16
 #define OP_FLASH_ATTN_EXT_NCPSG 64
 
 #define OP_FLASH_ATTN_EXT_TENSOR_NQPSG       32
