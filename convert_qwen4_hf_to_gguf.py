@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import struct
+import tempfile
 import sys
 from pathlib import Path
 
@@ -56,6 +57,8 @@ class Safetensors:
         with open(path, 'rb') as f:
             n = struct.unpack('<Q', f.read(8))[0]
             self.header = json.loads(f.read(n))
+        # data_offsets in the header count from the end of the header, not from the file start
+        self.data_start = 8 + n
         self._f = open(path, 'rb')
 
     def keys(self):
@@ -68,7 +71,7 @@ class Safetensors:
         info = self.header[name]
         fmt, itemsize = _DTYPE_MAP[info['dtype']]
         begin, end = info['data_offsets']
-        self._f.seek(begin)
+        self._f.seek(self.data_start + begin)
         raw = self._f.read(end - begin)
         if len(raw) != end - begin:
             raise ValueError(f'{name}: short read')
@@ -142,6 +145,17 @@ def to_f32(a: np.ndarray) -> np.ndarray:
     if a.dtype == np.uint16:
         return (a.astype(np.uint32) << 16).view(np.float32)
     return a.astype(np.float32)
+
+def reorder_v(a: np.ndarray, axis: int, n_k: int, v_per_k: int, head_dim: int) -> np.ndarray:
+    """V heads from the checkpoint's grouped order (all V heads of K head 0, then K head 1, ...)
+    to the tiled order the runtime indexes (V head h uses K head h % n_k): reshape the axis to
+    [n_k, v_per_k, head_dim] and swap the first two. Same rule as upstream llama.cpp's
+    _reorder_v_heads (conversion/qwen.py, MIT)."""
+    axis %= a.ndim
+    shape = a.shape
+    assert shape[axis] == n_k * v_per_k * head_dim, (shape, axis, n_k, v_per_k, head_dim)
+    b = a.reshape(shape[:axis] + (n_k, v_per_k, head_dim) + shape[axis + 1:])
+    return np.ascontiguousarray(np.swapaxes(b, axis, axis + 1)).reshape(shape)
 
 def T2(a):
     return np.ascontiguousarray(a.T)
@@ -418,9 +432,9 @@ class Qwen4Converter:
                 self.emit(f'blk.{bid}.attn_output.weight', QT.BF16, (H, NH * HD),
                           lambda a=a: bf16_to_u16_bits(self.hf(f'{a}.o_proj.weight')))
                 self.emit(f'blk.{bid}.attn_q_norm.weight', QT.F32, (HD,),
-                          lambda a=a: to_f32(self.hf(f'{a}.q_norm.weight') + 1.0))
+                          lambda a=a: to_f32(self.hf(f'{a}.q_norm.weight')) + np.float32(1.0))
                 self.emit(f'blk.{bid}.attn_k_norm.weight', QT.F32, (HD,),
-                          lambda a=a: to_f32(self.hf(f'{a}.k_norm.weight') + 1.0))
+                          lambda a=a: to_f32(self.hf(f'{a}.k_norm.weight')) + np.float32(1.0))
                 ix = f'{a}.indexer'
                 n_q = tc['indexer_n_heads'] * tc['indexer_head_dim']
                 self.check_src_shape(f'{ix}.index_qk_proj.weight', (n_q + tc['indexer_head_dim'], H))
@@ -429,29 +443,33 @@ class Qwen4Converter:
                 self.emit(f'blk.{bid}.indexer.k_proj.weight', QT.F32, (tc['indexer_head_dim'], H),
                           lambda ix=ix, n_q=n_q: to_f32(self.hf(f'{ix}.index_qk_proj.weight')[n_q:]))
                 self.emit(f'blk.{bid}.indexer.q_norm.weight', QT.F32, (tc['indexer_head_dim'],),
-                          lambda ix=ix: to_f32(self.hf(f'{ix}.q_layernorm.weight') + 1.0))
+                          lambda ix=ix: to_f32(self.hf(f'{ix}.q_layernorm.weight')) + np.float32(1.0))
                 self.emit(f'blk.{bid}.indexer.k_norm.weight', QT.F32, (tc['indexer_head_dim'],),
-                          lambda ix=ix: to_f32(self.hf(f'{ix}.k_layernorm.weight') + 1.0))
+                          lambda ix=ix: to_f32(self.hf(f'{ix}.k_layernorm.weight')) + np.float32(1.0))
             else:
                 la = f'{p}.linear_attn'
+                nk, nv = tc['linear_num_key_heads'], tc['linear_num_value_heads']
+                hk, hv = tc['linear_key_head_dim'], tc['linear_value_head_dim']
+                rv = lambda a, axis, hd, nk=nk, vpk=nv // nk: reorder_v(a, axis, nk, vpk, hd)
+                qk_rows = 2 * nk * hk
                 self.emit(f'blk.{bid}.attn_qkv.weight', QT.BF16, (8192, H),
-                          lambda la=la: bf16_to_u16_bits(self.hf(f'{la}.in_proj_qkv.weight')))
+                          lambda la=la: (lambda w: np.concatenate([w[:qk_rows], rv(w[qk_rows:], 0, hv)]))(bf16_to_u16_bits(self.hf(f'{la}.in_proj_qkv.weight'))))
                 self.emit(f'blk.{bid}.attn_gate.weight', QT.BF16, (4096, H),
-                          lambda la=la: bf16_to_u16_bits(self.hf(f'{la}.in_proj_z.weight')))
+                          lambda la=la: rv(bf16_to_u16_bits(self.hf(f'{la}.in_proj_z.weight')), 0, hv))
                 self.emit(f'blk.{bid}.ssm_alpha.weight', QT.F32, (tc['linear_num_value_heads'], H),
-                          lambda la=la: to_f32(self.hf(f'{la}.in_proj_a.weight')))
+                          lambda la=la: rv(to_f32(self.hf(f'{la}.in_proj_a.weight')), 0, 1))
                 self.emit(f'blk.{bid}.ssm_beta.weight', QT.F32, (tc['linear_num_value_heads'], H),
-                          lambda la=la: to_f32(self.hf(f'{la}.in_proj_b.weight')))
+                          lambda la=la: rv(to_f32(self.hf(f'{la}.in_proj_b.weight')), 0, 1))
                 self.emit(f'blk.{bid}.ssm_a', QT.F32, (tc['linear_num_value_heads'],),
-                          lambda la=la: -np.exp(to_f32(self.hf(f'{la}.A_log'))).astype(np.float32))
+                          lambda la=la: rv(-np.exp(to_f32(self.hf(f'{la}.A_log'))).astype(np.float32), 0, 1))
                 self.emit(f'blk.{bid}.ssm_conv1d.weight', QT.F32, (4 * H, tc['linear_conv_kernel_dim']),
-                          lambda la=la: to_f32(self.hf(f'{la}.conv1d.weight').reshape(4 * H, tc['linear_conv_kernel_dim'])))
+                          lambda la=la: (lambda c: np.concatenate([c[:qk_rows], rv(c[qk_rows:], 0, hv)]))(to_f32(self.hf(f'{la}.conv1d.weight').reshape(4 * H, tc['linear_conv_kernel_dim']))))
                 self.emit(f'blk.{bid}.ssm_dt.bias', QT.F32, (tc['linear_num_value_heads'],),
-                          lambda la=la: to_f32(self.hf(f'{la}.dt_bias')))
+                          lambda la=la: rv(to_f32(self.hf(f'{la}.dt_bias')), 0, 1))
                 self.emit(f'blk.{bid}.ssm_norm.weight', QT.F32, (tc['linear_key_head_dim'],),
                           lambda la=la: to_f32(self.hf(f'{la}.norm.weight')))
                 self.emit(f'blk.{bid}.ssm_out.weight', QT.BF16, (H, tc['linear_value_head_dim'] * tc['linear_num_value_heads']),
-                          lambda la=la: bf16_to_u16_bits(self.hf(f'{la}.out_proj.weight')))
+                          lambda la=la: rv(bf16_to_u16_bits(self.hf(f'{la}.out_proj.weight')), 1, hv))
 
         # PLE: on layer 1 per the Q4 metadata; written chunked (38 GiB total)
         if self.limit is None:
@@ -469,7 +487,7 @@ class Qwen4Converter:
                   lambda: bf16_to_u16_bits(self.hf(f'{p}.value_proj.weight')))
         for n in ('key', 'query', 'conv'):
             self.emit(f'blk.1.ple_norm_{n}.weight', QT.F32, (4 * H,),
-                      lambda n=n: to_f32(self.hf(f'{p}.norm_{n}.weight') + 1.0))
+                      lambda n=n: to_f32(self.hf(f'{p}.norm_{n}.weight')) + np.float32(1.0))
         self.emit('blk.1.ple_conv1d.weight', QT.F32, (4 * H, q4['qwen4exp.ple.conv_kernel']),
                   lambda: to_f32(self.hf(f'{p}.conv1d.weight').reshape(4 * H, q4['qwen4exp.ple.conv_kernel'])))
         # the checkpoint's ple_embedding.layer_multipliers/ngram_heads_* tensors are dummies the
@@ -555,14 +573,20 @@ def spot_check(out_path: Path, model_dir: Path, q4_dir: Path, limit: int | None)
         n_q = conv.tc['indexer_n_heads'] * conv.tc['indexer_head_dim']
         cmp('blk.3.indexer.q_proj', raw('blk.3.indexer.q_proj.weight', (n_q, H), '<f4'), to_f32(qk[:n_q]))
         cmp('blk.3.attn_q_norm (+1)', raw('blk.3.attn_q_norm.weight', (256,), '<f4'),
-            to_f32(conv.hf(f'{conv.L}.layers.3.self_attn.q_norm.weight') + 1.0))
+            to_f32(conv.hf(f'{conv.L}.layers.3.self_attn.q_norm.weight')) + np.float32(1.0))
+    nk, nv, hk, hv = (conv.tc[k] for k in ('linear_num_key_heads', 'linear_num_value_heads',
+                                           'linear_key_head_dim', 'linear_value_head_dim'))
+    qk_rows = 2 * nk * hk
+    rv = lambda a, axis, hd: reorder_v(a, axis, nk, nv // nk, hd)
     if limit is None or limit > 1:
         cmp('blk.0.attn_qkv', raw('blk.0.attn_qkv.weight', (8192, H), '<u2'),
-            bf16_to_u16_bits(conv.hf(f'{conv.L}.layers.0.linear_attn.in_proj_qkv.weight')))
+            (lambda w: np.concatenate([w[:qk_rows], rv(w[qk_rows:], 0, hv)]))(
+                bf16_to_u16_bits(conv.hf(f'{conv.L}.layers.0.linear_attn.in_proj_qkv.weight'))))
         cmp('blk.0.ssm_a (-exp)', raw('blk.0.ssm_a', (32,), '<f4'),
-            -np.exp(to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.A_log'))).astype(np.float32))
+            rv(-np.exp(to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.A_log'))).astype(np.float32), 0, 1))
         cmp('blk.0.ssm_conv1d', raw('blk.0.ssm_conv1d.weight', (8192, 4), '<f4'),
-            to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.conv1d.weight').reshape(8192, 4)))
+            (lambda c: np.concatenate([c[:qk_rows], rv(c[qk_rows:], 0, hv)]))(
+                to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.conv1d.weight').reshape(8192, 4))))
         cmp('blk.0.ssm_norm (no +1)', raw('blk.0.ssm_norm.weight', (128,), '<f4'),
             to_f32(conv.hf(f'{conv.L}.layers.0.linear_attn.norm.weight')))
     fh.close()
@@ -682,6 +706,84 @@ def selftest_ple(out_path: Path):
     print(f'ple selftest ok: {total} rows, file dims {dims}, edge bits preserved, shard order preserved')
     return True
 
+def q4_check(out_path: Path, q4_dir: Path, limit: int | None, min_corr: float = 0.9, max_layers: int = 4) -> bool:
+    """Independent value check: every BF16/F32 tensor must correlate with the dequantized tensor of
+    the same name in the Millie Q4 release (quantization noise keeps it near 0.99). Unlike
+    spot_check, this does not build its expectation through this converter's reader or transforms,
+    so a wrong offset, layout, sign or scale shows up as a correlation near 0."""
+    import glob
+    from gguf.gguf_reader import GGUFReader
+    from gguf.quants import dequantize
+
+    def deq(t):
+        data = t.data[:2] if t.name.endswith('_exps.weight') else t.data  # two experts suffice
+        if data.ndim >= 2 and data.shape[0] > 1:
+            per_row = int(np.prod(t.shape)) // data.shape[0]  # logical values per leading row, same for both files
+            step = -(-data.shape[0] // max(1, (1 << 22) // per_row))
+            data = data[::step]  # whole rows spread over the tensor, ~4M values: RSS stays low
+        if t.tensor_type == QT.Q8_1:  # gguf-py has no Q8_1 decoder: f16 d, f16 s, 32 x int8
+            b = np.ascontiguousarray(data).view(np.uint8).reshape(-1, 36)
+            d = b[:, :2].copy().view(np.float16).astype(np.float64)
+            return (b[:, 4:].view(np.int8).astype(np.float64) * d).reshape(*data.shape[:-1], -1)
+        return dequantize(data, t.tensor_type).astype(np.float64)
+
+    q4 = {}
+    for f in sorted(glob.glob(str(q4_dir / '*.gguf'))):
+        for t in GGUFReader(f).tensors:
+            q4[t.name] = t
+    layers = {str(i) for i in range(min(limit if limit is not None else max_layers, max_layers))}
+    bad = checked = 0
+    for t in GGUFReader(str(out_path)).tensors:
+        n = t.name
+        if n not in q4:
+            continue
+        if n == 'per_layer_token_embd.weight':
+            # Millie's Q4 packs each 128-value row as 32 bytes of 2-bit codes + four fp16 group
+            # scales, value = (code - 1.5) * scale (qwen4exp.cpp q2 gather). 2 bits keep corr ~0.9.
+            rows = np.linspace(0, t.data.shape[0] - 1, 4096).astype(np.int64)
+            q = np.ascontiguousarray(q4[n].data[rows]).view(np.uint8)
+            codes = (q[:, :32, None] >> (2 * np.arange(4))) & 3          # col = 4*byte + k
+            scales = q[:, 32:40].copy().view(np.float16).astype(np.float64)
+            b = ((codes.reshape(len(rows), 128) - 1.5) * np.repeat(scales, 32, axis=1)).ravel()
+            a = to_f32(np.ascontiguousarray(t.data[rows]).view(np.uint16)).astype(np.float64).ravel()
+            corr = np.corrcoef(a, b)[0, 1]
+            checked += 1
+            if not (np.isfinite(a).all() and corr >= 0.8):
+                bad += 1
+                print(f'  FAIL q4 {n} (q2 rows): corr={corr:.4f}')
+            continue
+        if n.startswith('blk.') and n.split('.')[1] not in layers:
+            continue
+        a, b = deq(t).ravel(), deq(q4[n]).ravel()
+        finite = bool(np.isfinite(a).all())
+        corr = np.corrcoef(a, b)[0, 1] if a.shape == b.shape and a.std() > 0 and b.std() > 0 else float('nan')
+        ok = finite and a.shape == b.shape and (corr >= min_corr or (a.std() == 0 and np.allclose(a, b, rtol=0.05)))
+        checked += 1
+        if not ok:
+            bad += 1
+            print(f'  FAIL q4 {n}: shape {a.shape} vs {b.shape}, finite={finite}, corr={corr:.4f}')
+    print(f'q4 correlation check: {checked} tensors, {bad} failures (min corr {min_corr})')
+    return bad == 0 and checked > 0
+
+def selftest_reader(path: Path) -> bool:
+    """Read back a file written by the safetensors library through our reader.
+    The tensor offsets in a safetensors header are relative to the end of the header; a reader
+    that seeks to them as file offsets returns bytes from before the tensor, and a check that
+    builds its expected values through the same reader cannot see it."""
+    from safetensors.numpy import save_file
+    rng = np.random.default_rng(0)
+    want = {'w.f32': rng.standard_normal((3, 5)).astype(np.float32),
+            'w.bf16_bits': rng.integers(0, 1 << 16, (4, 6), dtype=np.uint16),
+            'w.i64': np.arange(7, dtype=np.int64)}
+    save_file(want, str(path))
+    st = Safetensors(path)
+    bad = [name for name, a in want.items() if not np.array_equal(st.get(name), a)]
+    st.close()
+    for name in bad:
+        print(f'  FAIL reader {name}')
+    print(f'reader selftest: {len(bad)} failures')
+    return not bad
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', type=Path)
@@ -691,8 +793,11 @@ def main():
     ap.add_argument('--spot', action='store_true', help='value spot checks against the checkpoint')
     ap.add_argument('--check-only', action='store_true')
     ap.add_argument('--selftest-ple', action='store_true', help='synthetic PLE write/read test, no model needed')
+    ap.add_argument('--selftest-reader', action='store_true', help='safetensors read-back test, no model needed')
     args = ap.parse_args()
 
+    if args.selftest_reader:
+        sys.exit(0 if selftest_reader(Path(tempfile.gettempdir()) / 'qwen4-reader-selftest.safetensors') else 1)
     if args.selftest_ple:
         sys.exit(0 if selftest_ple(Path('/tmp/qwen4-ple-selftest.gguf')) else 1)
     if args.model is None or args.q4_gguf is None or args.out is None:
@@ -713,6 +818,7 @@ def main():
         ok = check_structure(args.out, cen, args.limit_layers)
         if args.spot:
             ok = spot_check(args.out, args.model, args.q4_gguf, args.limit_layers) and ok
+            ok = q4_check(args.out, args.q4_gguf, args.limit_layers) and ok
         sys.exit(0 if ok else 1)
 
 if __name__ == '__main__':
