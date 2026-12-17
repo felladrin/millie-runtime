@@ -378,7 +378,7 @@ class Qwen4Converter:
         self.emit('token_embd.weight', QT.BF16, (V, H), lambda: bf16_to_u16_bits(self.hf(f'{self.L}.embed_tokens.weight')))
         self.emit('output.weight', QT.BF16, (V, H), lambda: bf16_to_u16_bits(self.hf('lm_head.weight')))
         self.emit('output_hc_norm.weight', QT.F32, (4 * H,),
-                  lambda: to_f32(self.hf(f'{self.L}.hyper_connection_mixer.hc_norm.weight')))
+                  lambda: to_f32(self.hf(f'{self.L}.hyper_connection_mixer.hc_norm.weight')) + np.float32(1.0))
         self.emit('output_hc_down.weight', QT.BF16, (tc['hc_lowrank'], 4 * H),
                   lambda: bf16_to_u16_bits(self.hf(f'{self.L}.hyper_connection_mixer.input_mix_weight_down.weight')))
         self.emit('output_hc_up.weight', QT.BF16, (4 * H, tc['hc_lowrank']),
@@ -395,7 +395,7 @@ class Qwen4Converter:
                 self.check_src_shape(f'{q}.input_mix_weight_down.weight', (tc['hc_lowrank'], 4 * H))
                 self.check_src_shape(f'{q}.input_mix_weight_up.weight', (4 * H, tc['hc_lowrank']))
                 self.check_src_shape(f'{q}.block_inject_weight.weight', (tc['hc_count'], 4 * H))
-                self.emit(f'{g}_norm.weight', QT.F32, (4 * H,), lambda q=q: to_f32(self.hf(f'{q}.hc_norm.weight')))
+                self.emit(f'{g}_norm.weight', QT.F32, (4 * H,), lambda q=q: to_f32(self.hf(f'{q}.hc_norm.weight')) + np.float32(1.0))
                 self.emit(f'{g}_down.weight', QT.BF16, (tc['hc_lowrank'], 4 * H),
                           lambda q=q: bf16_to_u16_bits(self.hf(f'{q}.input_mix_weight_down.weight')))
                 self.emit(f'{g}_up.weight', QT.BF16, (4 * H, tc['hc_lowrank']),
@@ -706,7 +706,7 @@ def selftest_ple(out_path: Path):
     print(f'ple selftest ok: {total} rows, file dims {dims}, edge bits preserved, shard order preserved')
     return True
 
-def q4_check(out_path: Path, q4_dir: Path, limit: int | None, min_corr: float = 0.9, max_layers: int = 4) -> bool:
+def q4_check(out_path: Path, q4_dir: Path, limit: int | None, min_corr: float = 0.9, max_layers: int = 4, max_rel: float = 0.2) -> bool:
     """Independent value check: every BF16/F32 tensor must correlate with the dequantized tensor of
     the same name in the Millie Q4 release (quantization noise keeps it near 0.99). Unlike
     spot_check, this does not build its expectation through this converter's reader or transforms,
@@ -757,11 +757,13 @@ def q4_check(out_path: Path, q4_dir: Path, limit: int | None, min_corr: float = 
         a, b = deq(t).ravel(), deq(q4[n]).ravel()
         finite = bool(np.isfinite(a).all())
         corr = np.corrcoef(a, b)[0, 1] if a.shape == b.shape and a.std() > 0 and b.std() > 0 else float('nan')
-        ok = finite and a.shape == b.shape and (corr >= min_corr or (a.std() == 0 and np.allclose(a, b, rtol=0.05)))
+        # corr is blind to a constant offset or scale (the missing +1 on the HC norms passed it), so bound the relative error too
+        rel = np.linalg.norm(a - b) / max(np.linalg.norm(b), 1e-30) if a.shape == b.shape else float('inf')
+        ok = finite and a.shape == b.shape and rel <= max_rel and (corr >= min_corr or (a.std() == 0 and np.allclose(a, b, rtol=0.05)))
         checked += 1
         if not ok:
             bad += 1
-            print(f'  FAIL q4 {n}: shape {a.shape} vs {b.shape}, finite={finite}, corr={corr:.4f}')
+            print(f'  FAIL q4 {n}: shape {a.shape} vs {b.shape}, finite={finite}, corr={corr:.4f}, rel={rel:.4f}')
     print(f'q4 correlation check: {checked} tensors, {bad} failures (min corr {min_corr})')
     return bad == 0 and checked > 0
 
