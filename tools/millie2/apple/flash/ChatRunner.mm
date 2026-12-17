@@ -87,6 +87,11 @@ int main(int argc,char **argv) {
                     NSMutableDictionary *current=[request mutableCopy];
                     current[@"shouldStop"]=^BOOL{return disconnected();};
                     auto result=[session reply:current delta:^(NSString *piece){emit(std::string(piece.UTF8String));}];
+                    if(getenv("MILLIE_FLASH_METRICS")){
+                        // Measurement only (op4-perf): the internal report never reaches HTTP clients.
+                        NSData *metrics=[NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+                        if(metrics)NSLog(@"MILLIE_METRICS %@",[[NSString alloc] initWithData:metrics encoding:NSUTF8StringEncoding]);
+                    }
                     return millie2::ChatUsage{[result[@"promptTokens"] unsignedIntegerValue],
                         [result[@"estimatedTokens"] unsignedIntegerValue],[result[@"promptTokensReused"] unsignedIntegerValue]};
                 }});
