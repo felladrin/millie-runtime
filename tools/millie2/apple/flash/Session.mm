@@ -766,7 +766,9 @@ struct Sequence {
     if (draftPath && *draftPath) {
         _draftPath=draftPath;
         _draftIdentity=draftFileIdentity(draftPath);
-        _draftDepth=4;
+        // Depth 2 decodes faster than 4 on an M1 Max (Qwen4 Q4, 4161-token prompt):
+        // fewer rejected draft tokens means fewer expert reads per verify round.
+        _draftDepth=2;
         if (const char *setting=getenv("MILLIE_FLASH_DFLASH_DRAFT_TOKENS")) {
             _customDraftDepth=true;
             char *end=nullptr;
