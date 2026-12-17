@@ -70,6 +70,9 @@ extern "C" void phone_graph_times(uint64_t *,uint64_t *,uint64_t *);
 extern "C" void phone_decode_times(uint64_t *,uint64_t *,uint64_t *);
 extern "C" void phone_dispatch_counts(unsigned long long *,unsigned long long *);
 extern "C" void phone_fill_dump();
+extern "C" void phone_read_report();
+extern "C" void phone_storage_report();
+extern "C" void phone_async_report();
 
 namespace {
 namespace fs = std::filesystem;
@@ -2041,6 +2044,10 @@ struct Sequence {
         }
     }
     const auto decodeDone=Clock::now();
+    if(getenv("MILLIE_PHONE_REPORT")){
+        // Measurement only (op4-perf): bank residency and fill-path counters.
+        phone_read_report();phone_storage_report();phone_async_report();
+    }
     const uint64_t decodeRead=phone_pread_bytes()-readStart-prefillRead;
     uint64_t waitEnd=0,routeEnd=0,trafficEnd=0;
     phone_routing_cost(&waitEnd,&routeEnd,&trafficEnd);
