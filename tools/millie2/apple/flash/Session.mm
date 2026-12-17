@@ -1800,6 +1800,14 @@ struct HotTurn {
         } else if (uncachedTokens<=1536) {
             liveBatchLimit=1536;
         }
+        // MILLIE_FLASH_LIVE_PREFILL_ROWS overrides the live batch rows (1024, 2048 or 4096), so a
+        // per-device profile can trade prompt workspace memory for fewer weight passes.
+        if (const char *rows=getenv("MILLIE_FLASH_LIVE_PREFILL_ROWS"); rows && !deferDecodeBanks) {
+            const int value=atoi(rows);
+            if (value!=1024 && value!=2048 && value!=4096)
+                throw std::invalid_argument("MILLIE_FLASH_LIVE_PREFILL_ROWS must be 1024, 2048 or 4096");
+            liveBatchLimit=value;
+        }
     }
 #endif
 #if defined(MILLIE_FLASH_BENCHMARK_REPLAY) && TARGET_OS_IOS
