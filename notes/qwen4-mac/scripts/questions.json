@@ -1,0 +1,1202 @@
+[
+ {
+  "cat": "add",
+  "prompt": "What is 332 + 479? Answer with only the final answer.",
+  "expected": "811"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 484 + 229? Answer with only the final answer.",
+  "expected": "713"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 297 + 821? Answer with only the final answer.",
+  "expected": "1118"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 144 + 187? Answer with only the final answer.",
+  "expected": "331"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 240 + 353? Answer with only the final answer.",
+  "expected": "593"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 930 + 618? Answer with only the final answer.",
+  "expected": "1548"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 314 + 510? Answer with only the final answer.",
+  "expected": "824"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 757 + 131? Answer with only the final answer.",
+  "expected": "888"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 570 + 599? Answer with only the final answer.",
+  "expected": "1169"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 564 + 499? Answer with only the final answer.",
+  "expected": "1063"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 606 + 686? Answer with only the final answer.",
+  "expected": "1292"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 296 + 950? Answer with only the final answer.",
+  "expected": "1246"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 512 + 191? Answer with only the final answer.",
+  "expected": "703"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 596 + 339? Answer with only the final answer.",
+  "expected": "935"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 877 + 120? Answer with only the final answer.",
+  "expected": "997"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 817 + 373? Answer with only the final answer.",
+  "expected": "1190"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 632 + 517? Answer with only the final answer.",
+  "expected": "1149"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 585 + 488? Answer with only the final answer.",
+  "expected": "1073"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 843 + 216? Answer with only the final answer.",
+  "expected": "1059"
+ },
+ {
+  "cat": "add",
+  "prompt": "What is 778 + 364? Answer with only the final answer.",
+  "expected": "1142"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 199 - 26? Answer with only the final answer.",
+  "expected": "173"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 495 - 327? Answer with only the final answer.",
+  "expected": "168"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 949 - 396? Answer with only the final answer.",
+  "expected": "553"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 210 - 179? Answer with only the final answer.",
+  "expected": "31"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 159 - 96? Answer with only the final answer.",
+  "expected": "63"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 340 - 54? Answer with only the final answer.",
+  "expected": "286"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 609 - 539? Answer with only the final answer.",
+  "expected": "70"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 312 - 307? Answer with only the final answer.",
+  "expected": "5"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 927 - 155? Answer with only the final answer.",
+  "expected": "772"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 721 - 75? Answer with only the final answer.",
+  "expected": "646"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 652 - 48? Answer with only the final answer.",
+  "expected": "604"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 600 - 208? Answer with only the final answer.",
+  "expected": "392"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 251 - 230? Answer with only the final answer.",
+  "expected": "21"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 692 - 477? Answer with only the final answer.",
+  "expected": "215"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 846 - 608? Answer with only the final answer.",
+  "expected": "238"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 555 - 302? Answer with only the final answer.",
+  "expected": "253"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 670 - 375? Answer with only the final answer.",
+  "expected": "295"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 975 - 909? Answer with only the final answer.",
+  "expected": "66"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 536 - 148? Answer with only the final answer.",
+  "expected": "388"
+ },
+ {
+  "cat": "sub",
+  "prompt": "What is 262 - 205? Answer with only the final answer.",
+  "expected": "57"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 88 * 24? Answer with only the final answer.",
+  "expected": "2112"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 80 * 52? Answer with only the final answer.",
+  "expected": "4160"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 57 * 94? Answer with only the final answer.",
+  "expected": "5358"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 75 * 76? Answer with only the final answer.",
+  "expected": "5700"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 91 * 37? Answer with only the final answer.",
+  "expected": "3367"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 51 * 31? Answer with only the final answer.",
+  "expected": "1581"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 57 * 79? Answer with only the final answer.",
+  "expected": "4503"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 48 * 77? Answer with only the final answer.",
+  "expected": "3696"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 96 * 21? Answer with only the final answer.",
+  "expected": "2016"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 76 * 81? Answer with only the final answer.",
+  "expected": "6156"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 40 * 56? Answer with only the final answer.",
+  "expected": "2240"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 43 * 13? Answer with only the final answer.",
+  "expected": "559"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 49 * 55? Answer with only the final answer.",
+  "expected": "2695"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 40 * 46? Answer with only the final answer.",
+  "expected": "1840"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 16 * 66? Answer with only the final answer.",
+  "expected": "1056"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 44 * 60? Answer with only the final answer.",
+  "expected": "2640"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 50 * 65? Answer with only the final answer.",
+  "expected": "3250"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 34 * 96? Answer with only the final answer.",
+  "expected": "3264"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 62 * 26? Answer with only the final answer.",
+  "expected": "1612"
+ },
+ {
+  "cat": "mul2",
+  "prompt": "What is 33 * 96? Answer with only the final answer.",
+  "expected": "3168"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 972 * 15? Answer with only the final answer.",
+  "expected": "14580"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 306 * 32? Answer with only the final answer.",
+  "expected": "9792"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 407 * 26? Answer with only the final answer.",
+  "expected": "10582"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 113 * 60? Answer with only the final answer.",
+  "expected": "6780"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 450 * 33? Answer with only the final answer.",
+  "expected": "14850"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 682 * 67? Answer with only the final answer.",
+  "expected": "45694"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 337 * 29? Answer with only the final answer.",
+  "expected": "9773"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 519 * 84? Answer with only the final answer.",
+  "expected": "43596"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 556 * 64? Answer with only the final answer.",
+  "expected": "35584"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 527 * 22? Answer with only the final answer.",
+  "expected": "11594"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 702 * 20? Answer with only the final answer.",
+  "expected": "14040"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 395 * 24? Answer with only the final answer.",
+  "expected": "9480"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 134 * 22? Answer with only the final answer.",
+  "expected": "2948"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 779 * 25? Answer with only the final answer.",
+  "expected": "19475"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 882 * 78? Answer with only the final answer.",
+  "expected": "68796"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 639 * 58? Answer with only the final answer.",
+  "expected": "37062"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 257 * 76? Answer with only the final answer.",
+  "expected": "19532"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 599 * 31? Answer with only the final answer.",
+  "expected": "18569"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 718 * 20? Answer with only the final answer.",
+  "expected": "14360"
+ },
+ {
+  "cat": "mul3",
+  "prompt": "What is 294 * 14? Answer with only the final answer.",
+  "expected": "4116"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 385 / 7? Answer with only the final answer.",
+  "expected": "55"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 1440 / 15? Answer with only the final answer.",
+  "expected": "96"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 300 / 6? Answer with only the final answer.",
+  "expected": "50"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 742 / 14? Answer with only the final answer.",
+  "expected": "53"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 168 / 14? Answer with only the final answer.",
+  "expected": "12"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 684 / 18? Answer with only the final answer.",
+  "expected": "38"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 364 / 4? Answer with only the final answer.",
+  "expected": "91"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 344 / 4? Answer with only the final answer.",
+  "expected": "86"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 272 / 8? Answer with only the final answer.",
+  "expected": "34"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 871 / 13? Answer with only the final answer.",
+  "expected": "67"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 459 / 17? Answer with only the final answer.",
+  "expected": "27"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 185 / 5? Answer with only the final answer.",
+  "expected": "37"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 750 / 10? Answer with only the final answer.",
+  "expected": "75"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 558 / 18? Answer with only the final answer.",
+  "expected": "31"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 405 / 15? Answer with only the final answer.",
+  "expected": "27"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 516 / 6? Answer with only the final answer.",
+  "expected": "86"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 1598 / 17? Answer with only the final answer.",
+  "expected": "94"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 476 / 7? Answer with only the final answer.",
+  "expected": "68"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 437 / 19? Answer with only the final answer.",
+  "expected": "23"
+ },
+ {
+  "cat": "div",
+  "prompt": "What is 1512 / 18? Answer with only the final answer.",
+  "expected": "84"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 453 is divided by 8? Answer with only the final answer.",
+  "expected": "5"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 516 is divided by 6? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 102 is divided by 6? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 100 is divided by 10? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 164 is divided by 4? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 266 is divided by 3? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 775 is divided by 12? Answer with only the final answer.",
+  "expected": "7"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 676 is divided by 3? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 720 is divided by 8? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 899 is divided by 9? Answer with only the final answer.",
+  "expected": "8"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 590 is divided by 4? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 816 is divided by 12? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 564 is divided by 12? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 255 is divided by 11? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 284 is divided by 8? Answer with only the final answer.",
+  "expected": "4"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 588 is divided by 9? Answer with only the final answer.",
+  "expected": "3"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 811 is divided by 11? Answer with only the final answer.",
+  "expected": "8"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 712 is divided by 6? Answer with only the final answer.",
+  "expected": "4"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 56 is divided by 7? Answer with only the final answer.",
+  "expected": "0"
+ },
+ {
+  "cat": "mod",
+  "prompt": "What is the remainder when 677 is divided by 7? Answer with only the final answer.",
+  "expected": "5"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'c' appear in the word 'beparch'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'w' appear in the word 'sunglow'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'l' appear in the word 'grimily'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'a' appear in the word 'lancha'? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'n' appear in the word 'downcast'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'r' appear in the word 'reshunt'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'i' appear in the word 'fulminic'? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'n' appear in the word 'benzein'? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'm' appear in the word 'phaenogam'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'l' appear in the word 'loment'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'o' appear in the word 'superior'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 't' appear in the word 'inexacting'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 't' appear in the word 'unanimated'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'x' appear in the word 'suffixion'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'u' appear in the word 'unspeckled'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'g' appear in the word 'griffe'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'w' appear in the word 'overlow'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'r' appear in the word 'garniture'? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 'r' appear in the word 'reinscribe'? Answer with only the final answer.",
+  "expected": "2"
+ },
+ {
+  "cat": "count",
+  "prompt": "How many times does the letter 't' appear in the word 'unijugate'? Answer with only the final answer.",
+  "expected": "1"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'granitic' backwards. Answer with only the final answer.",
+  "expected": "citinarg"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'unfluked' backwards. Answer with only the final answer.",
+  "expected": "dekulfnu"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'winklet' backwards. Answer with only the final answer.",
+  "expected": "telkniw"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'uptrunk' backwards. Answer with only the final answer.",
+  "expected": "knurtpu"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'caval' backwards. Answer with only the final answer.",
+  "expected": "lavac"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'mechanic' backwards. Answer with only the final answer.",
+  "expected": "cinahcem"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'featy' backwards. Answer with only the final answer.",
+  "expected": "ytaef"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'buckskin' backwards. Answer with only the final answer.",
+  "expected": "nikskcub"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'unreel' backwards. Answer with only the final answer.",
+  "expected": "leernu"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'merbaby' backwards. Answer with only the final answer.",
+  "expected": "ybabrem"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'snaps' backwards. Answer with only the final answer.",
+  "expected": "spans"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'damlike' backwards. Answer with only the final answer.",
+  "expected": "ekilmad"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'milline' backwards. Answer with only the final answer.",
+  "expected": "enillim"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'newelty' backwards. Answer with only the final answer.",
+  "expected": "ytlewen"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'milsie' backwards. Answer with only the final answer.",
+  "expected": "eislim"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'unwinter' backwards. Answer with only the final answer.",
+  "expected": "retniwnu"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'mealless' backwards. Answer with only the final answer.",
+  "expected": "ssellaem"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'mobbable' backwards. Answer with only the final answer.",
+  "expected": "elbabbom"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'sinapic' backwards. Answer with only the final answer.",
+  "expected": "cipanis"
+ },
+ {
+  "cat": "reverse",
+  "prompt": "Write the word 'laeti' backwards. Answer with only the final answer.",
+  "expected": "iteal"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 47, 32, 65, 96, 59. Answer with only the final answer.",
+  "expected": "32, 47, 59, 65, 96"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 32, 30, 77, 68, 26. Answer with only the final answer.",
+  "expected": "26, 30, 32, 68, 77"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 48, 64, 14, 15, 50. Answer with only the final answer.",
+  "expected": "14, 15, 48, 50, 64"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 11, 84, 22, 73, 55. Answer with only the final answer.",
+  "expected": "11, 22, 55, 73, 84"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 6, 18, 3, 79, 25. Answer with only the final answer.",
+  "expected": "3, 6, 18, 25, 79"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 88, 34, 12, 13, 60. Answer with only the final answer.",
+  "expected": "12, 13, 34, 60, 88"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 59, 86, 37, 73, 12. Answer with only the final answer.",
+  "expected": "12, 37, 59, 73, 86"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 17, 78, 46, 84, 9. Answer with only the final answer.",
+  "expected": "9, 17, 46, 78, 84"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 41, 5, 11, 18, 84. Answer with only the final answer.",
+  "expected": "5, 11, 18, 41, 84"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 47, 10, 30, 93, 5. Answer with only the final answer.",
+  "expected": "5, 10, 30, 47, 93"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 77, 41, 29, 38, 96. Answer with only the final answer.",
+  "expected": "29, 38, 41, 77, 96"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 46, 42, 9, 67, 15. Answer with only the final answer.",
+  "expected": "9, 15, 42, 46, 67"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 93, 79, 45, 56, 21. Answer with only the final answer.",
+  "expected": "21, 45, 56, 79, 93"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 21, 33, 50, 20, 56. Answer with only the final answer.",
+  "expected": "20, 21, 33, 50, 56"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 94, 9, 13, 69, 29. Answer with only the final answer.",
+  "expected": "9, 13, 29, 69, 94"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 11, 38, 23, 44, 96. Answer with only the final answer.",
+  "expected": "11, 23, 38, 44, 96"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 26, 14, 7, 8, 72. Answer with only the final answer.",
+  "expected": "7, 8, 14, 26, 72"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 95, 23, 22, 72, 82. Answer with only the final answer.",
+  "expected": "22, 23, 72, 82, 95"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 42, 38, 32, 95, 65. Answer with only the final answer.",
+  "expected": "32, 38, 42, 65, 95"
+ },
+ {
+  "cat": "sort",
+  "prompt": "Sort these numbers in ascending order: 62, 15, 73, 92, 11. Answer with only the final answer.",
+  "expected": "11, 15, 62, 73, 92"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 37 pencils. Tom takes 6 pencils out and then puts 9 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "40"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 61 pencils. Tom takes 8 pencils out and then puts 15 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "68"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 42 pencils. Tom takes 7 pencils out and then puts 6 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "41"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 76 pencils. Tom takes 3 pencils out and then puts 24 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "97"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 77 pencils. Tom takes 11 pencils out and then puts 15 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "81"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 75 pencils. Tom takes 13 pencils out and then puts 24 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "86"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 82 pencils. Tom takes 13 pencils out and then puts 25 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "94"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 87 pencils. Tom takes 7 pencils out and then puts 11 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "91"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 54 pencils. Tom takes 17 pencils out and then puts 28 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "65"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 36 pencils. Tom takes 10 pencils out and then puts 17 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "43"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 84 pencils. Tom takes 19 pencils out and then puts 27 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "92"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 85 pencils. Tom takes 11 pencils out and then puts 27 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "101"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 47 pencils. Tom takes 18 pencils out and then puts 14 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "43"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 37 pencils. Tom takes 17 pencils out and then puts 22 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "42"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 80 pencils. Tom takes 5 pencils out and then puts 11 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "86"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 70 pencils. Tom takes 3 pencils out and then puts 3 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "70"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 67 pencils. Tom takes 18 pencils out and then puts 11 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "60"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 64 pencils. Tom takes 14 pencils out and then puts 24 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "74"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 23 pencils. Tom takes 6 pencils out and then puts 28 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "45"
+ },
+ {
+  "cat": "story",
+  "prompt": "A box holds 21 pencils. Tom takes 4 pencils out and then puts 28 new pencils in. How many pencils are in the box now? Answer with only the final answer.",
+  "expected": "45"
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a haiku about autumn leaves.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Explain photosynthesis to a ten-year-old.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Give three tips for writing clean code.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What are the main causes of inflation?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a short story opening about a lighthouse keeper.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Describe the water cycle in four sentences.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a Python function that checks whether a string is a palindrome.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What is the difference between a virus and a bacterium?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Suggest a name for a coffee shop run by cats.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Summarize the plot of Romeo and Juliet in two sentences.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "How does a hash table work?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a polite email declining a meeting invitation.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What should I pack for a weekend hiking trip?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Explain recursion with a simple example.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Why is the sky blue?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a limerick about a forgetful robot.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Compare TCP and UDP in a few sentences.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What are the benefits of regular exercise?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Translate 'Good morning, how are you?' into Spanish and French.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Explain what a neural network is in plain words.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a SQL query that counts orders per customer.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What is the Pythagorean theorem?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Give me a recipe idea using rice, eggs and spinach.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Describe a sunset over the ocean.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What is the role of mitochondria in a cell?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a short motivational message for a student before an exam.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Explain the difference between weather and climate.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "List five common logical fallacies.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "How do vaccines train the immune system?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a JavaScript function that returns the largest number in an array.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What makes a good password?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Explain supply and demand with an example.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write two sentences in the style of a fairy tale.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What is the purpose of a version control system?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Describe how a bicycle stays upright when moving.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Give a one-paragraph history of the printing press.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Explain big-O notation briefly.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "Write a dialogue line for a grumpy pirate.",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "What are renewable energy sources?",
+  "expected": null
+ },
+ {
+  "cat": "open",
+  "prompt": "How would you explain the internet to someone from the 1800s?",
+  "expected": null
+ }
+]
