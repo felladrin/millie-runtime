@@ -7,8 +7,8 @@
 #include "mtmd.h"
 #include "mtmd-helper.h"
 #endif
-#if TARGET_OS_IOS
 #import <Metal/Metal.h>
+#if TARGET_OS_IOS
 #include <sys/utsname.h>
 #include <os/proc.h>
 #endif
@@ -78,6 +78,10 @@ extern "C" void phone_graph_times(uint64_t *,uint64_t *,uint64_t *);
 extern "C" void phone_decode_times(uint64_t *,uint64_t *,uint64_t *);
 extern "C" void phone_dispatch_counts(unsigned long long *,unsigned long long *);
 extern "C" void phone_fill_dump();
+extern "C" void phone_read_report();
+extern "C" void phone_storage_report();
+extern "C" void phone_async_report();
+extern "C" void phone_router_fill_stats(uint64_t *,uint64_t *);
 
 namespace {
 namespace fs = std::filesystem;
@@ -611,6 +615,18 @@ struct HotTurn {
     // An NSNull value removes the key.
     NSDictionary *profileOverrides=[env[@"MILLIE_OVERRIDES"] isKindOfClass:NSDictionary.class]?env[@"MILLIE_OVERRIDES"]:nil;
     [env removeObjectForKey:@"MILLIE_OVERRIDES"];
+    // The best DFlash draft depth depends on the chip, so the profile maps a Mac GPU
+    // family (the Metal device name, or its prefix before a space) to a depth.
+    id draftDepthSetting=env[@"MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU"];
+    [env removeObjectForKey:@"MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU"];
+    if(draftDepthSetting && ![draftDepthSetting isKindOfClass:NSDictionary.class])
+        throw std::invalid_argument("MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU must map GPU names to depths");
+    NSDictionary *draftDepthByGpu=draftDepthSetting;
+    for(NSString *family in draftDepthByGpu){
+        id depth=draftDepthByGpu[family];
+        if(![depth isKindOfClass:NSNumber.class] || [depth intValue]<1 || [depth intValue]>4 || [depth doubleValue]!=[depth intValue])
+            throw std::invalid_argument("MILLIE_FLASH_DFLASH_DRAFT_TOKENS_BY_GPU depths must be integers from 1 to 4");
+    }
     env[@"PHONE_FLASH_ROUTER"]=[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"flash-router.bin"];
     if(precision){
         if(![precision isEqualToString:@"bf16"] && ![precision isEqualToString:@"q8"])
@@ -820,6 +836,13 @@ struct HotTurn {
         _draftPath=draftPath;
         _draftIdentity=draftFileIdentity(draftPath);
         _draftDepth=4;
+#if !TARGET_OS_IOS
+        NSString *gpuName=MTLCreateSystemDefaultDevice().name ?: @"";
+        for(NSString *family in draftDepthByGpu){
+            if([gpuName isEqualToString:family] || [gpuName hasPrefix:[family stringByAppendingString:@" "]])
+                _draftDepth=[draftDepthByGpu[family] intValue];
+        }
+#endif
         if (const char *setting=getenv("MILLIE_FLASH_DFLASH_DRAFT_TOKENS")) {
             _customDraftDepth=true;
             char *end=nullptr;
@@ -2106,12 +2129,20 @@ struct HotTurn {
     millie2::flash::addSampling(sampler.get(),vocab,sampling);
     struct DecodePhase {
         std::optional<std::string> previousRank;
+        uint64_t fills0=0,bytes0=0;
         DecodePhase(){
             if (const char *rank=getenv("PHONE_FLASH_ACTIVE_RANK")) previousRank=rank;
             setenv("PHONE_GENERATING_RBA","1",1);
             phone_verify_file_mode(3);
+            if(getenv("MILLIE_PHONE_REPORT"))phone_router_fill_stats(&fills0,&bytes0);
         }
         ~DecodePhase(){
+            if(getenv("MILLIE_PHONE_REPORT")){
+                // Measurement only (op4-perf): expert fills during decode only.
+                uint64_t fills=0,bytes=0;phone_router_fill_stats(&fills,&bytes);
+                printf("decode_fills=%llu decode_fill_bytes=%llu\n",
+                       (unsigned long long)(fills-fills0),(unsigned long long)(bytes-bytes0));
+            }
             unsetenv("PHONE_GENERATING_RBA");
             if (previousRank) setenv("PHONE_FLASH_ACTIVE_RANK",previousRank->c_str(),1);
             else unsetenv("PHONE_FLASH_ACTIVE_RANK");
@@ -2408,6 +2439,10 @@ struct HotTurn {
         }
     }
     const auto decodeDone=Clock::now();
+    if(getenv("MILLIE_PHONE_REPORT")){
+        // Measurement only (op4-perf): bank residency and fill-path counters.
+        phone_read_report();phone_storage_report();phone_async_report();
+    }
     const uint64_t decodeRead=phone_pread_bytes()-readStart-prefillRead;
     uint64_t waitEnd=0,routeEnd=0,trafficEnd=0;
     phone_routing_cost(&waitEnd,&routeEnd,&trafficEnd);
