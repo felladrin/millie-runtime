@@ -9,7 +9,7 @@ Machine for every run: MacBook Pro, Apple M1 Max, 32 GiB unified memory, macOS 2
 | File | What it is |
 |---|---|
 | [bf16-howto.md](bf16-howto.md) | Run Qwen4-35B-A3B in BF16 on this Mac: download, convert, check, serve, measured speed and memory. |
-| [q4-from-bf16-howto.md](q4-from-bf16-howto.md) | Make a Q4 for Millie from a BF16 GGUF (also for fine-tunes): commands, why each setting, what is not reproduced. |
+| [q4-from-bf16-howto.md](q4-from-bf16-howto.md) | Make a Q4 for Millie from a BF16 GGUF and from a fine-tune's checkpoint: commands, why each setting, valid inputs, what is not reproduced. |
 | [pr-depth2.md](pr-depth2.md) | Fact sheet for the per-GPU DFlash draft depth (the change, a line-by-line walkthrough, the numbers, the repo's AI policy). |
 | [stbl-ideas.md](stbl-ideas.md) | STBLarge techniques ranked for Millie, written before the runs. Section 8 below says what happened to each. |
 | [scripts/](scripts) | The scripts the results came from (list in "Rerun"). |
@@ -109,9 +109,11 @@ Speed and memory are the same (bdb129f, stock profile, no draft, 2 runs each):
 | ours-pleBest | 41.49 / 41.28 | 417.0 / 428.9 | 10.53 GiB |
 | ours-pleOfficial | 41.01 / 41.31 | 417.4 / 424.3 | 10.76 GiB |
 
-### 6. Importance matrix for the rebuilt Q4: collected, not applied yet
+### 6. Importance matrix for the rebuilt Q4: collected, then dropped
 
 Goal: get the rebuilt Q4's KL to BF16 close to the official 0.47 nats.
+
+Dropped for the base model on 2026-12-18: the rebuilt Q4 already matches the release's accuracy within noise (section 4); only the first-token KL is higher (0.80 vs 0.47 nats). The plan for fine-tunes is in section 9. The record below stays for whoever picks it up.
 
 Done:
 
@@ -120,7 +122,7 @@ Done:
 - Result: `imatrix-fr8.gguf`, 395,517,056 B, 3088 entries, 314 chunks of 512 tokens (160,768 tokens), 28.9 min, no guard kill, free memory 36-44% during the run. 27 of 30,720 expert slots got no data (0.09%); `llama-quantize` gives those weight 1.
 - Risk seen: free disk went down by about 10 GiB during the run while the model files did not change, and macOS swap grew to 10 GiB (8.9 GiB used). Swap was not sampled during the run, so the cause is not proven (`-ub 2048` with 4 sequences is the likely one). Next CPU run: sample `vm.swapusage` and try `-ub 512`.
 
-Not done yet, and the commands below have not run (they need about 54 GiB of free disk above the 125 GiB floor used on this Mac, so 179 GiB free, and a window on the Mac):
+Not done, and the commands below have not run (they need about 54 GiB of free disk above the 125 GiB floor used on this Mac, so 179 GiB free, and a window on the Mac):
 
 ```bash
 # same variables as q4-from-bf16-howto.md (OPS, WT, PY, QUANTIZE, BF16, REL, W, QARGS)
@@ -174,6 +176,17 @@ Decode settings also measured and dropped (b3ab175, decode tok/s medians): RBA t
 
 - R2, the draft model and dynamic verification: tried in the form Millie already has. The DFlash draft (radix-q8) runs when the server gets a draft model, so the work tuned its depth (kept per GPU, section 1) and tested upstream's adaptive depth, the closest match to STBLarge's run-time choice of how many drafts to verify (no gain, section 7).
 - R1 (async reads with a demand-first queue), R3 (lossless 11-bit BF16 packing), R4 (compute as pieces land), R5 (load-time SSD and memory self-test), R6 (certified output-head screen), R7 (stall-time lookahead): not tried. R1 is 1-2 weeks of work and R4 depends on it. R3 needs a new Metal kernel and comes after R1 and R2. R5 and R6 have medium gains, and R7 duplicates the trained lookahead Millie already has (`flash-router.bin`). The time went to measured changes on the existing paths and to the BF16 path, which works without them (section 2).
+
+### 9. Fine-tunes: what to start from
+
+- Start from the fine-tune's Hugging Face checkpoint (BF16 safetensors), convert it with `convert_qwen4_hf_to_gguf.py`, then run the Q4 steps. It must keep the base's tensors, 40 layers and 256 experts.
+- An already-quantized GGUF (Q4_K_M and the like) is not a valid input: re-quantizing adds a second rounding error, `llama-quantize` refuses it without `--allow-requantize`, and upstream llama.cpp's converter writes merged tensors that the steps here were not checked with.
+- The converter copies the tokenizer and chat template from the release, and it does not convert vision weights (images use the projector GGUF from the runtime package).
+- Example, checked on 2026-12-18 without downloading weights, not run: [bottlecapai/ThinkingCap-Qwen4-35B-A3B](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B) (apache-2.0, `config.json` identical to the base's, the same 1466 tensor names).
+- Not tested yet: any real fine-tune end to end, and the speed of the base `flash-router.bin` on a fine-tune.
+- Importance matrix: start without one; collect a new one on the fine-tune's own Q4 only when the file will be published for others, and measure it with the KL script.
+
+Details, the code references and the ThinkingCap commands: [q4-from-bf16-howto.md](q4-from-bf16-howto.md), section "Fine-tunes".
 
 ## Rerun
 
