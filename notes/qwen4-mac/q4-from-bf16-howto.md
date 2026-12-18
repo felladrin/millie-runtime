@@ -78,10 +78,84 @@ llama-quantize writes 4 dimensions for every tensor ([8192, 1, 1, 1]). The relea
 
 ## Fine-tunes
 
-Run the same commands on the fine-tune's BF16 GGUF. Requirements:
+The input is a fine-tune of Qwen/Qwen4-35B-A3B as published on Hugging Face: its BF16 safetensors checkpoint. Convert it with this repository's `convert_qwen4_hf_to_gguf.py` (as in [bf16-howto.md](bf16-howto.md), steps 1-3, with `--model` pointing at the fine-tune), then run the commands above on the BF16 GGUF it writes. Requirements:
 
 - Tensor names, shapes and F32 tensors as in the base BF16 file. Check with step 1: the counts must be 375 / 242 / 405.
 - The expert count and layer count of the base model: `flash-router.bin` has a fixed size for 40 layers and 256 experts, and Millie refuses a file of the wrong size (Model.hpp:18-27).
+
+What the converter takes from the release, not from the fine-tune (read in `convert_qwen4_hf_to_gguf.py`):
+
+- The tokenizer, the chat template and the sampling defaults are copied verbatim from the official Q4 (docstring, lines 9-11; sampling at lines 281-284). A fine-tune that changed its chat template or tokenizer does not get its own in the GGUF.
+- The converter is text-only: it reads the `model.language_model` tensors and does not convert the 333 `model.visual.*` tensors (see "Vision" below).
+- `--spot` compares each converted tensor with the dequantized official Q4 (correlation at least 0.9, relative error at most 0.2). For a fine-tune that measures how far it moved from the base, so a large fine-tune can fail it with a correct conversion.
+- `--check-only` and `--spot` also read a tensor census file from a fixed path outside the repository (line 819), so they run only on the machine these notes come from. The conversion itself does not need it.
+
+### What is not a valid input
+
+An already-quantized GGUF (Q4_K_M and the like), for two reasons:
+
+- Re-quantizing adds a second rounding error on top of the first. Upstream `llama-quantize` refuses a quantized source unless you pass `--allow-requantize` (src/llama-quant.cpp:3696-3697 at e2dd959), and `ple_q2.py --bf16` needs the BF16 PLE table.
+- The steps above assume this repository's GGUF layout. Upstream llama.cpp (e2dd959) has its own Qwen4 converter (`conversion/qwen4exp.py`, registered for `Qwen4MoeForConditionalGeneration`), and it writes merged tensors (`attn_qkv_gate`, `ssm_beta_alpha`, `hc_attn_down_inject`, `hc_ffn_down_inject`) where this converter writes the parts. The step 1 counts and the comparisons here were made on the split layout only.
+
+What Millie's code does with such a file, if you load it directly (read, not run):
+
+- Names: the loader takes either the merged tensor or its two parts (backend/src/models/qwen4exp.cpp:396-410).
+- PLE table: it takes the 2-bit I8 [40, rows] table or a 128-wide table; any other shape stops the load with an error (qwen4exp.cpp:352-369).
+- Experts: the expert cache keeps the file's type (backend/src/llama-graph.cpp:225-231; Q4_K and IQ4_XS are changed only with opt-in env variables), and some fast paths require Q4_0 (for example llama-graph.cpp:396), so Q4_K or Q6_K experts take the generic paths.
+- Hyper-connection weights: the load-time conversion only touches F32 and BF16 weights (backend/src/llama-model.cpp:2370-2373); quantized ones stay in their file type.
+- `flash-router.bin` is still needed beside the GGUF (Session.mm:632).
+
+Not tested: loading or running any such file, and its speed.
+
+### Not tested yet
+
+- Any real fine-tune, end to end (convert, quantize, serve, score). Every file above is the base model.
+- How fast `flash-router.bin` works on a fine-tune (next sections).
+
+### Vision
+
+- Images on Millie use a separate projector GGUF, `Millie-2-Flash-preview-vision-Q4_0.gguf`, shipped in the runtime package (`share/millie2/flash`, 268,380,288 B in 0.4.0) and loaded from beside the model shards or with `--mmproj` (tools/millie2/README.md). Its header: architecture `clip`, projector type `qwen3vl_merger`, 27 vision blocks, 334 tensors (224 F32, 110 Q4_0).
+- This repository's converter does not convert vision weights, and nothing here writes a projector.
+- Not checked: whether the release projector equals the base model's vision weights (the base safetensors are no longer on this Mac), and whether a given fine-tune changed its vision weights. A fine-tune that did not change `model.visual.*` can keep the release projector; one that did would need its own projector, which these notes do not cover.
+
+### Example: ThinkingCap (not run)
+
+[bottlecapai/ThinkingCap-Qwen4-35B-A3B](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B) is a public fine-tune. Checked on 2026-12-18 through the Hugging Face API and its two small JSON files (no weights downloaded):
+
+- Not gated, license apache-2.0, card `base_model: Qwen/Qwen4-35B-A3B`, `base_model_relation: finetune`, pipeline tag image-text-to-text.
+- 33 safetensors shards, 56,823,261,808 BF16 parameters.
+- `config.json`: no differences from the base's (40 layers, 256 experts, 8 per token, 1 MTP layer).
+- `model.safetensors.index.json`: the same 1466 tensor names as the base (333 of them `model.visual.*`) and the same `total_size`, 113,646,523,896 B.
+- Not checked: its tokenizer and chat template files, and whether its vision or PLE weights differ from the base.
+
+Commands (not run). Disk: 105.84 GiB for the download, 103.49 GiB for the BF16 GGUF, then 29.38 GiB for the work file and 24.61 GiB for the final file.
+
+```bash
+# variables as in "Commands" above (OPS, WT, PY, QUANTIZE, REL, W, QARGS); BF16 is the base BF16 GGUF
+TC=$HOME/models/ThinkingCap-Qwen4-35B-A3B
+TCBF16=$HOME/models/ThinkingCap-Qwen4-35B-A3B-BF16.gguf
+OUT=$HOME/models/thinkingcap-q4; mkdir -p $OUT
+hf download bottlecapai/ThinkingCap-Qwen4-35B-A3B --local-dir $TC   # 105.84 GiB
+cd $WT
+$PY convert_qwen4_hf_to_gguf.py --model $TC --q4-gguf $REL --out $TCBF16
+# PLE table: run the hash snippet from "The PLE table" below on $BF16 and $TCBF16 (from the repository root)
+$QUANTIZE --dry-run "${QARGS[@]}" $TCBF16 Q4_0 8          # expect 375 q4_0, 242 q8_0, 405 kept
+$QUANTIZE "${QARGS[@]}" $TCBF16 $W/thinkingcap-q4-base.gguf Q4_0 8
+# equal PLE hashes: copy the official table
+$PY -I tools/millie2/apple/flash/ple_q2.py --in $W/thinkingcap-q4-base.gguf --out $OUT/thinkingcap-q4.gguf --copy-from $REL
+# different hashes: quantize the fine-tune's own table instead
+# $PY -I tools/millie2/apple/flash/ple_q2.py --in $W/thinkingcap-q4-base.gguf --out $OUT/thinkingcap-q4.gguf --bf16 $TCBF16 --workers 8
+cp $REL/flash-router.bin $OUT/
+```
+
+### An importance matrix for a fine-tune
+
+- Dropped for the base model on 2026-12-18. The rebuilt Q4 already matches the release's accuracy within noise (lenient 84.0% and 82.5% vs 83.5%, McNemar p=1.00 and 0.80); only the first-token KL to BF16 is higher (0.80 vs 0.47 nats). See README.md, sections 4 and 6.
+- For a fine-tune, start with the plain Q4 above.
+- An imatrix collected on the base (`imatrix-fr8.gguf`) does not describe the fine-tune's activations. Collect a new one on the fine-tune's own Q4 work file (`scripts/imatrix.sh` with `W` pointing at it).
+- Not measured: whether an imatrix closes the KL gap at all.
+- Cost on the M1 Max, from the base model run: 28.9 min of CPU for 160,768 tokens (314 chunks of 512), a 395.5 MB file, and macOS swap grew by about 10 GiB during that run. Quantizing with it has the same disk peak as without it (29.38 GiB work file plus 24.61 GiB final file).
+- Do it when the file will be published for others, and measure it with `scripts/kl_paired.py` against the fine-tune's own BF16 run (README.md, "Rerun").
 
 ### The PLE table
 
