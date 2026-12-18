@@ -47,6 +47,7 @@ cd $WT
 ```
 
 - Conversion: 76-89 s, peak RSS 3.7 GiB, output 111,126,765,504 B (1022 tensors). Needs about 104 GiB free on top of the download.
+- The structure check compares names, shapes and types with `convert_qwen4_q4_census.txt` (the official Q4's tensor list, next to the converter).
 - Expected check output: `structure check: 1022 tensors, 0 problems`, `spot check: 0 failures`, `q4 correlation check: 113 tensors, 0 failures`. The Q4 check compares each tensor with the dequantized Q4 release: correlation at least 0.9 and relative error at most 0.2. It covers layers 0-3, the global tensors and the per-layer embedding table. On a broken file it fails.
 - A first try at a larger slice: `--limit-layers 4 --out <scratch>.gguf --spot` (24 s, 8.5 GiB).
 

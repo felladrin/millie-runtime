@@ -10,12 +10,15 @@ Ground truth for names, shapes and metadata: the Millie Q4 GGUF
 (models/Millie-Qwen4-35B-A3B-Q4), whose tokenizer, sampling and chat template are
 copied verbatim so the Flash backend sees exactly what it was built for.
 
-Open questions left to the numerical reference (logged in ops/millie-perf/op5-stbl.md):
+Open questions, settled against a numerical reference (notes/qwen4-mac/bf16-howto.md, step 3):
 - linear-attn V head order (grouped as released vs tiled the upstream converter uses)
 - full-attn q_proj [q|gate] interleave (assumed already interleaved in the checkpoint)
 - gate_up_proj split order (first half gate, second half up)
 - ssm_a = -exp(A_log), conv1d layout
 Each is asserted against the Q4 census shape here and checked value-wise by --spot.
+The census (name, file-order dims, type label of each tensor in the Q4 release) is
+convert_qwen4_q4_census.txt next to this script. Its labels Q8_1 and TQ2_0 are its own names
+for type ids 8 and 24: the release stores Q8_0 and the I8 2-bit PLE table there.
 
 usage:
   .venv/bin/python convert_qwen4_hf_to_gguf.py --model ~/models/Qwen4-35B-A3B \
@@ -163,7 +166,7 @@ def T2(a):
 # PLE hash constants, derived exactly as transformers does (modeling_qwen4_exp.py @ main,
 # fetched 2026-12-17): the checkpoint's layer_multipliers/ngram_heads_* buffers are dummies
 # the init hook overwrites; the effective constants are functions of the config. Verified
-# bit-for-bit against the Q4 release metadata (op5-stbl.md, FRAGO 1).
+# bit-for-bit against the Q4 release metadata; each conversion checks them again and stops on a mismatch.
 _MASK64 = (1 << 64) - 1
 _GAMMA = 0x9E3779B97F4A7C15
 _M1 = 0xBF58476D1CE4E5B9
@@ -816,7 +819,7 @@ def main():
             s.close()
         print(f'wrote {args.out}: {conv.n_written} tensors')
     if args.spot or args.check_only:
-        cen = census(Path('/Users/victor/ops/millie-perf/q4-tensor-census.txt'))
+        cen = census(Path(__file__).resolve().parent / 'convert_qwen4_q4_census.txt')
         ok = check_structure(args.out, cen, args.limit_layers)
         if args.spot:
             ok = spot_check(args.out, args.model, args.q4_gguf, args.limit_layers) and ok
