@@ -13,6 +13,7 @@
 #include <os/proc.h>
 #endif
 #include "Model.hpp"
+#include "ExpertBias.hpp"
 #include "backend/src/models/flash-residency.h"
 #include "../../flash/Sampler.hpp"
 #include "ggml-cpu.h"
@@ -52,6 +53,7 @@ extern "C" int millie_flash_prefix_live_rows(const char *,size_t);
 extern "C" int millie_flash_archived_tokens();
 extern "C" bool millie_flash_rebind_working_dir(const char *,int,int);
 extern "C" void phone_history_reset();
+extern "C" void phone_admission_stats(unsigned *,unsigned *,unsigned *);
 extern "C" void phone_release_prompt_workspace(llama_context *);
 extern "C" void millie_flash_trim_prefill_reads();
 extern "C" void phone_reset_context_graphs(llama_context *);
@@ -788,6 +790,11 @@ struct HotTurn {
             env[key]=[NSString stringWithFormat:@"%@",value];
         }
     }
+    NSString *configuredBias=env[@"PHONE_BIAS"];
+    const auto expertBias=millie2::flash::expertBias(
+        configuredBias?std::optional<std::string>(configuredBias.UTF8String):std::nullopt,
+        profileOverrides[@"PHONE_BIAS"]!=nil,millie2::flash::routedExpertType(path.fileSystemRepresentation));
+    if(expertBias)env[@"PHONE_BIAS"]=@(expertBias->c_str());
     for(NSString *key in env){
         const char *name=key.UTF8String;
         saveEnvironment(name);
@@ -799,6 +806,10 @@ struct HotTurn {
     fs::path first(path.fileSystemRepresentation);
     _cache=cache.fileSystemRepresentation;
     if(env[@"PHONE_FLASH_ONE_EXEMPT"])_cache/="bias1.5-one-exempt";
+    // Saved prefixes hold K/V computed under one routing bias. Each folder above implies
+    // its bias (0.5 from the stock profile, 1.5 with one exempt); keep any other bias apart.
+    if(expertBias && std::strtod(expertBias->c_str(),nullptr)!=(env[@"PHONE_FLASH_ONE_EXEMPT"]?1.5:0.5))
+        _cache/="bias"+*expertBias;
     if(_bf16Prefill)_cache/="bf16-wide-v1";
     // Automatic batching extends the ordinary Q8 cache. Keep the legacy
     // wide-only namespace for installations that explicitly selected it.
@@ -1830,7 +1841,7 @@ struct HotTurn {
         cp.n_ubatch=std::max(cp.n_ubatch,7u);
         cp.n_batch=std::max(cp.n_batch,cp.n_ubatch);
     }
-    cp.type_k=cp.type_v=GGML_TYPE_Q8_0;cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
+    cp.type_k=cp.type_v=getenv("PHONE_KV_F16")?GGML_TYPE_F16:GGML_TYPE_Q8_0;cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;  // PHONE_KV_F16: diagnostic
     if(resumeHot){
         cp.n_ctx=turnHolder->nCtx;
         cp.n_ubatch=turnHolder->ubatch;
@@ -2427,6 +2438,19 @@ struct HotTurn {
     } else {
         while(![self stopRequested] && pos<limit && count<budget){
             forcedClose |= thinking && thinkingTokens>=thinkingBudget;
+            if(count==0 && getenv("PHONE_TOP5")){
+                // Diagnostic: the first reply token's top 5 probabilities, to compare with a reference.
+                const float *logits=llama_get_logits_ith(sequence.ctx,-1);
+                const int vocabSize=llama_vocab_n_tokens(vocab);
+                std::vector<int> order(vocabSize);for(int i=0;i<vocabSize;++i)order[i]=i;
+                std::partial_sort(order.begin(),order.begin()+5,order.end(),[&](int a,int b){return logits[a]>logits[b];});
+                double total=0;for(int i=0;i<vocabSize;++i)total+=std::exp(double(logits[i])-logits[order[0]]);
+                for(int k=0;k<5;++k){
+                    char piece[64];const int n=llama_token_to_piece(vocab,order[k],piece,sizeof(piece)-1,0,true);
+                    printf("top5 rank=%d id=%d p=%.4f logit=%.4f piece=[%.*s]\n",k+1,order[k],std::exp(double(logits[order[k]])-logits[order[0]])/total,logits[order[k]],n>0?n:0,piece);
+                }
+                fflush(stdout);
+            }
             auto id=thinking && forcedClose ? close[0] : llama_sampler_sample(sampler.get(),sequence.ctx,-1);
             if(llama_vocab_is_eog(vocab,id)){
                 if(!thinking)break;
@@ -2448,6 +2472,8 @@ struct HotTurn {
     phone_routing_cost(&waitEnd,&routeEnd,&trafficEnd);
     uint64_t encodeEnd=0,gpuEnd=0,execEnd=0;
     phone_pipeline_times(&encodeEnd,&gpuEnd,&execEnd);
+    // Cumulative expert-slot hits and fills since load; read-only, for cache hit rates in runs.
+    if(getenv("PHONE_SLOT_STATS")){unsigned predictions=0,reads=0,finals=0;phone_admission_stats(&predictions,&reads,&finals);fflush(stdout);}
     bool cleanSequence=true;
     if (!hasVision && replyText && count>0 && pending.empty() && !_cancelled) {
         // The UI serializes the assistant message again before saving. Use the
