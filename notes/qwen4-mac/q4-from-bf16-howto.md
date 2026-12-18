@@ -88,7 +88,7 @@ What the converter takes from the release, not from the fine-tune (read in `conv
 - The tokenizer, the chat template and the sampling defaults are copied verbatim from the official Q4 (docstring, lines 9-11; sampling at lines 281-284). A fine-tune that changed its chat template or tokenizer does not get its own in the GGUF.
 - The converter is text-only: it reads the `model.language_model` tensors and does not convert the 333 `model.visual.*` tensors (see "Vision" below).
 - `--spot` compares each converted tensor with the dequantized official Q4 (correlation at least 0.9, relative error at most 0.2). For a fine-tune that measures how far it moved from the base, so a large fine-tune can fail it with a correct conversion.
-- `--check-only` and `--spot` also read a tensor census file from a fixed path outside the repository (line 819), so they run only on the machine these notes come from. The conversion itself does not need it.
+- `--check-only` and `--spot` check names, shapes and types against `convert_qwen4_q4_census.txt`, the tensor list of the official Q4, which sits next to the converter. A fine-tune must pass that structure check as it is.
 
 ### What is not a valid input
 
