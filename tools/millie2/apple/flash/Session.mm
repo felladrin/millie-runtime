@@ -1398,7 +1398,8 @@ struct HotTurn {
     };
     const bool compactSavedTail=reused>=minLayerPrefix && earlyArchiveRows>=2048 && earlyArchiveRows<=int(baseLiveWindow)-4 &&
         !needsIntermediateCheckpoint(reused);
-    if(!stage && highMemoryArchiveProfile && (autoPrefill || explicitWide) &&
+    // Not on the Mac: past 18,432 tokens this pass made the model lose the request's tools (llmsforall/millie-runtime#23).
+    if(!stage && !highMemoryMac() && highMemoryArchiveProfile && (autoPrefill || explicitWide) &&
        (reused<maxBootstrapPrefix || compactSavedTail) && ids.size()>=baseLiveWindow+minLayerPrefillTokens &&
        ids.size()-reused>=minLayerPrefillTokens+4 &&
        (earlyArchiveRows<0 || earlyArchiveRows>=2048) && getenv("PHONE_HISTORY_ROW_LIST") &&

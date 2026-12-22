@@ -188,6 +188,10 @@ Decode settings also measured and dropped (b3ab175, decode tok/s medians): RBA t
 
 Details, the code references and the ThinkingCap commands: [q4-from-bf16-howto.md](q4-from-bf16-howto.md), section "Fine-tunes".
 
+### 10. Tool calls on long prompts: fixed on the Mac
+
+Since upstream 8360d8c, a Mac with 24 GB or more took the bootstrap prefill on prompts of 18,432 tokens or more (16,384 + 2,048), and the model stopped seeing the request's tools: it answered that it had none, or called tools that were not in the request. The Mac now skips that path, as in v0.4.0. On a public 18,492-token request (ThinkingCap Q4, fork profile, radix-q8 draft, 22 Dec 2026): 628518e called a tool from the request in 0/3 replies, the fix in 12/13, the v0.4.0 package in 10/10. Reported upstream in llmsforall/millie-runtime#23.
+
 ## Rerun
 
 ### Setup
@@ -248,3 +252,7 @@ It runs `tools/millie2/apple/flash/bench_op4.py` from `$WT` (default `$OPS/wt-pe
 ### BF16 and Q4 prefill (sections 2 and 5)
 
 `scripts/prefill-bf16.sh <label> 20000` runs the 4k prefill on BF16 (40 slots). `MODEL_DIR`, `PROFILE`, `BENCH_MODEL_ID` and `ONLY` select another model or case, as in [bf16-howto.md](bf16-howto.md).
+
+### Tool calls on long prompts (section 10)
+
+With a server on port 8080 (or pass `--url`), `scripts/tool_visibility.py --runs 5` sends the 18,492-token request 5 times and exits 1 when fewer than 4 replies call a tool from the request.
