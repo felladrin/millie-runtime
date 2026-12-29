@@ -143,7 +143,8 @@ int main(int argc,char **argv) {
                         if(metrics)NSLog(@"MILLIE_METRICS %@",[[NSString alloc] initWithData:metrics encoding:NSUTF8StringEncoding]);
                     }
                     const millie2::ChatUsage usage{[result[@"promptTokens"] unsignedIntegerValue],
-                        [result[@"estimatedTokens"] unsignedIntegerValue],[result[@"promptTokensReused"] unsignedIntegerValue]};
+                        [result[@"estimatedTokens"] unsignedIntegerValue],[result[@"promptTokensReused"] unsignedIntegerValue],
+                        [result[@"promptEvalMillis"] doubleValue],[result[@"decodeMillis"] doubleValue]};
                     // Only a reply that reasoned leaves a long turn to compute again. Without reasoning
                     // the session keeps the turn as generated, or misses a few tokens of tool-call markup,
                     // which the next request computes faster than a second pass that it would wait for.
