@@ -2107,6 +2107,27 @@ struct HotTurn {
             if(dest==_completedChat)_completedTurn.reset();
         }
         sequence.complete=true;
+        // A turn the server keeps for its client's next request stays live, so that
+        // request resumes it in memory instead of opening a new sequence from the saved
+        // prefix. Only the plain live layout a reply leaves behind is handed over.
+        if([request[@"keepHot"] boolValue] && !stage && !cacheOff && !deferDecodeBanks && !useDraft &&
+           !hasVision && chat.length && millie_flash_archived_tokens()==0 && size_t(pos)==ids.size()){
+            turnHolder->chat=dest;
+            turnHolder->tokens=ids;
+            turnHolder->archivedTokens=0;
+            turnHolder->nCtx=cp.n_ctx;
+            turnHolder->ubatch=cp.n_ubatch;
+            turnHolder->draftNCtx=0;
+            turnHolder->physicalSlots=physicalSlots ? atoi(physicalSlots) : 0;
+            turnHolder->stableArchiveRecords=0;
+            turnHolder->slotPlan=getenv("PHONE_FLASH_SLOT_PLAN") ?: "";
+            turnHolder->balancedPlan=getenv("PHONE_FLASH_BALANCED_DECODE_BANKS") ?: "";
+            turnHolder->retainShortBanks=retainShortBanks;
+            turnHolder->useDraft=false;
+            turnHolder->replayLayout=replayLayout;
+            std::lock_guard<std::mutex> lock(_hotTurnMutex);
+            _hotTurn=std::move(turnHolder);
+        }
         return @{@"status":stage || !cacheOff ? @"saved" : @"prepared",@"promptTokens":@(pos),@"promptTokensDecoded":@(pos-initialReuse),
                  @"promptTokensReused":@(initialReuse),@"promptEvalMillis":@(millis),
                  @"prefillPhases":prefillPhases,@"prefillBatchRows":@(cp.n_ubatch),@"prefillReadBytes":@(prefillRead)};
@@ -2475,7 +2496,7 @@ struct HotTurn {
     phone_pipeline_times(&encodeEnd,&gpuEnd,&execEnd);
     // Cumulative expert-slot hits and fills since load; read-only, for cache hit rates in runs.
     if(getenv("PHONE_SLOT_STATS")){unsigned predictions=0,reads=0,finals=0;phone_admission_stats(&predictions,&reads,&finals);fflush(stdout);}
-    bool cleanSequence=true;
+    bool cleanSequence=true, keptTurn=false;
     if (!hasVision && replyText && count>0 && pending.empty() && !_cancelled) {
         // The UI serializes the assistant message again before saving. Use the
         // live sequence only when those tokens agree with what it evaluated.
@@ -2496,6 +2517,7 @@ struct HotTurn {
                     snapshotDraft(work.path,canonical);
                     _completedChat=dest;
                     _completedTurn=std::move(workingCopy);
+                    keptTurn=true;
                     if(cleanSequence){
                         turnHolder->chat=dest;
                         turnHolder->tokens=std::move(canonical);
@@ -2533,7 +2555,7 @@ struct HotTurn {
     NSMutableArray *generatedIds=[NSMutableArray arrayWithCapacity:generated.size()];
     for(auto id:generated)[generatedIds addObject:@(id)];
 #endif
-    return @{@"completed":@(!_cancelled),@"estimatedTokens":@(count),
+    return @{@"completed":@(!_cancelled),@"turnKept":@(keptTurn),@"estimatedTokens":@(count),
 #if defined(MILLIE_FLASH_BENCHMARK_REPLAY)
              @"generatedTokens":generatedIds,
              @"physicalSlots":@(physicalSlots?atoi(physicalSlots):0),
