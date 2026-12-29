@@ -1,6 +1,7 @@
 #import "Session.h"
 #include "../../flash/ChatRequest.hpp"
 #include "../../ChatProtocol.hpp"
+#include "../PhoneConversation.hpp"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -15,6 +16,9 @@ NSString *text(const std::string &value) {
 }
 NSDictionary *chatRequest(const Json &body,bool vision,const std::string &model) {
     auto requestBody=millie2::flash::chatRequest(body,vision,model);
+    // Agent clients send no conversation_id. One shared ID would let concurrent conversations
+    // replace each other's saved prefix, so key each one by its opening, as the tutorial app does.
+    requestBody["conversationId"]=millie2::phone::conversation(body);
     if (auto mode=body.find("flash_prefill"); mode!=body.end()) {
         if (!mode->is_string() || (*mode!="auto" && *mode!="narrow" && *mode!="wide"))
             throw std::invalid_argument("flash_prefill must be auto, narrow, or wide");
