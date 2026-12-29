@@ -144,8 +144,10 @@ int main(int argc,char **argv) {
                     }
                     const millie2::ChatUsage usage{[result[@"promptTokens"] unsignedIntegerValue],
                         [result[@"estimatedTokens"] unsignedIntegerValue],[result[@"promptTokensReused"] unsignedIntegerValue]};
-                    // A reply the session kept as it was generated needs no second pass.
-                    if([result[@"completed"] boolValue] && ![result[@"turnKept"] boolValue] && !disconnected())
+                    // Only a reply that reasoned leaves a long turn to compute again. Without reasoning
+                    // the session keeps the turn as generated, or misses a few tokens of tool-call markup,
+                    // which the next request computes faster than a second pass that it would wait for.
+                    if(thinking && [result[@"completed"] boolValue] && ![result[@"turnKept"] boolValue] && !disconnected())
                         keepFinishedTurn(session,inference,arrivals,arrival,history,
                             collected.finish(budget && usage.completion>=budget),projector!=nil,model);
                     return usage;
