@@ -202,7 +202,9 @@ int main(int argc, char **argv) {
                                 std::cerr << "Prompt tokens " << prompt << ", cached " << reused
                                           << ", generated " << result.at("tokens").size()
                                           << " in " << result.at("decode_seconds") << " decode seconds\n";
-                                return millie2::ChatUsage{prompt, result.at("tokens").size(), reused};
+                                return millie2::ChatUsage{prompt, result.at("tokens").size(), reused,
+                                    result.at("prefill_seconds").get<double>() * 1000,
+                                    result.at("decode_seconds").get<double>() * 1000};
                         }});
                 } catch (const millie2::PreviousResponseNotFound &error) {
                     respond(response, {{"error", {{"message", error.what()}}}}, 404);

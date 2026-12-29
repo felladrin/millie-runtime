@@ -123,6 +123,9 @@ public:
 
 struct ChatUsage {
     size_t prompt, completion, cached;
+    // Prefill and decode time as the backend measured them, without the time the
+    // request waited for another one to finish. 0 when the backend does not report them.
+    double promptMillis = 0, decodeMillis = 0;
 };
 
 inline int64_t chatCreated() {
@@ -134,6 +137,18 @@ inline Json chatUsage(const ChatUsage &usage) {
     return {{"prompt_tokens", usage.prompt}, {"completion_tokens", usage.completion},
             {"total_tokens", usage.prompt + usage.completion},
             {"prompt_tokens_details", {{"cached_tokens", usage.cached}}}};
+}
+
+// llama-server's timings block, which proxies such as llama-swap read for
+// prefill and decode speed. prompt_n counts only the prompt tokens computed
+// for this request; cache_n counts the ones reused.
+inline void addChatTimings(Json &message, const ChatUsage &usage) {
+    if (usage.promptMillis <= 0 || usage.decodeMillis <= 0) return;
+    const size_t computed = usage.prompt - usage.cached;
+    message["timings"] = {{"cache_n", usage.cached}, {"prompt_n", computed}, {"prompt_ms", usage.promptMillis},
+        {"prompt_per_second", computed * 1000.0 / usage.promptMillis},
+        {"predicted_n", usage.completion}, {"predicted_ms", usage.decodeMillis},
+        {"predicted_per_second", usage.completion * 1000.0 / usage.decodeMillis}};
 }
 
 // Polls the client socket at most every 250 ms. Backends call it between
@@ -193,6 +208,7 @@ bool streamTextReply(httplib::DataSink& sink, const std::string& requestId, cons
         auto reason = atLimit ? "length" : parser.hasCalls() ? "tool_calls" : "stop";
         auto finished = chunk(Json::object(), reason);
         finished["usage"] = chatUsage(usage);
+        addChatTimings(finished, usage);
         send(finished);
         const std::string done = "data: [DONE]\n\n";
         if (!sink.write(done.data(), done.size())) return false;

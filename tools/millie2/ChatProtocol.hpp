@@ -145,8 +145,10 @@ inline Json completeChat(const std::string &id,const std::string &model,bool thi
     const bool atLimit=budget && usage.completion>=budget;
     Json message=reply.finish(atLimit);
     const char *finish=atLimit?"length":reply.hasCalls()?"tool_calls":"stop";
-    return {{"id",id},{"object","chat.completion"},{"created",chatCreated()},{"model",model},
+    Json completion={{"id",id},{"object","chat.completion"},{"created",chatCreated()},{"model",model},
         {"choices",Json::array({{{"index",0},{"message",std::move(message)},{"finish_reason",finish}}})},{"usage",chatUsage(usage)}};
+    addChatTimings(completion,usage);
+    return completion;
 }
 
 inline void serveChatReply(const httplib::Request &request,httplib::Response &reply,ChatProtocol protocol,
