@@ -582,9 +582,7 @@ struct HotTurn {
     bool _customPhysicalSlots;
     bool _automaticShortBankReuse;
     bool _allowLargeShortBanks;
-#if TARGET_OS_IOS
     bool _ipadWidePrefill;
-#endif
     bool _compactExpertBanks;
     int _liveBatchLimit;
     int _prefillThreads;
@@ -659,6 +657,9 @@ struct HotTurn {
     // spoof uname().machine to "iPhone*", so also check M-series GPU / >= 8 CPU cores.
     _ipadWidePrefill=((uname(&device)==0 && strncmp(device.machine,"iPad",4)==0) || mSeriesAppleSilicon) &&
         NSProcessInfo.processInfo.physicalMemory>=(11ULL<<30);
+#else
+    // Upstream 07b0913 reads this outside the iOS block; false keeps the macOS paths as before it.
+    _ipadWidePrefill=false;
 #endif
     _prefillThreads=4;
 #if TARGET_OS_IOS
