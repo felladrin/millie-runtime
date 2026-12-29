@@ -107,11 +107,13 @@ struct ChatProtocol {
     }
 };
 
-inline Json completeChat(const std::string &id,const std::string &model,bool thinking,const Json &tools,size_t budget,
-                         const GenerateReply &generate,const StopReply &stop) {
+// Collects a streamed reply into the assistant message a client receives.
+class ReplyMessage {
     std::string content,reasoning;
     Json calls=Json::array();
-    ChatStream parser(id,thinking,tools,[&](const Json &delta){
+    ChatStream parser;
+public:
+    ReplyMessage(const std::string &id,bool thinking,const Json &tools):parser(id,thinking,tools,[this](const Json &delta){
         content+=delta.value("content",std::string());
         reasoning+=delta.value("reasoning_content",std::string());
         if (!delta.contains("tool_calls")) return;
@@ -122,14 +124,27 @@ inline Json completeChat(const std::string &id,const std::string &model,bool thi
             } else calls.at(part.at("index").get<size_t>()).at("function").at("arguments").get_ref<std::string &>()
                 +=part.at("function").at("arguments").get<std::string>();
         }
-    });
-    const auto usage=generate([&](const std::string &text){parser.feed(text);},stop);
+    }) {}
+    ReplyMessage(const ReplyMessage &)=delete;
+    ReplyMessage &operator=(const ReplyMessage &)=delete;
+    void feed(const std::string &text) {parser.feed(text);}
+    bool hasCalls() const {return parser.hasCalls();}
+    Json finish(bool atLimit) {
+        parser.feed("",true,atLimit);
+        Json message={{"role","assistant"},{"content",content.empty()&&!calls.empty()?Json(nullptr):Json(content)}};
+        if (!reasoning.empty()) message["reasoning_content"]=reasoning;
+        if (!calls.empty()) message["tool_calls"]=calls;
+        return message;
+    }
+};
+
+inline Json completeChat(const std::string &id,const std::string &model,bool thinking,const Json &tools,size_t budget,
+                         const GenerateReply &generate,const StopReply &stop) {
+    ReplyMessage reply(id,thinking,tools);
+    const auto usage=generate([&](const std::string &text){reply.feed(text);},stop);
     const bool atLimit=budget && usage.completion>=budget;
-    parser.feed("",true,atLimit);
-    Json message={{"role","assistant"},{"content",content.empty()&&!calls.empty()?Json(nullptr):Json(content)}};
-    if (!reasoning.empty()) message["reasoning_content"]=std::move(reasoning);
-    if (!calls.empty()) message["tool_calls"]=std::move(calls);
-    const char *finish=atLimit?"length":parser.hasCalls()?"tool_calls":"stop";
+    Json message=reply.finish(atLimit);
+    const char *finish=atLimit?"length":reply.hasCalls()?"tool_calls":"stop";
     return {{"id",id},{"object","chat.completion"},{"created",chatCreated()},{"model",model},
         {"choices",Json::array({{{"index",0},{"message",std::move(message)},{"finish_reason",finish}}})},{"usage",chatUsage(usage)}};
 }

@@ -1,8 +1,10 @@
 #import "Session.h"
 #include "../../flash/ChatRequest.hpp"
 #include "../../ChatProtocol.hpp"
+#include <atomic>
 #include <functional>
 #include <mutex>
+#include <thread>
 
 namespace {
 using millie2::Json;
@@ -27,6 +29,42 @@ NSDictionary *chatRequest(const Json &body,bool vision,const std::string &model)
     }
     return request;
 }
+// The session keeps a conversation after a reply only when the reply, written back as a
+// history turn, has the tokens it was generated with. A reply that reasoned does not (the
+// turn is re-encoded from the reasoning and answer the client sends back), so the next
+// request would compute the whole reply again. Compute that turn now, while the client
+// reads the reply, from the message the client received.
+void keepFinishedTurn(MillieFlashSession *session,std::mutex &inference,const std::atomic<uint64_t> &arrivals,
+                      uint64_t arrival,Json history,Json reply,bool vision,const std::string &model) {
+    NSDictionary *next=nil;
+    try {
+        history["messages"].push_back(std::move(reply));
+        NSMutableDictionary *request=[chatRequest(history,vision,model) mutableCopy];
+        request[@"keepHot"]=@YES;
+        next=request;
+    } catch(const std::exception &error) {
+        std::cerr<<"Could not prepare the finished Flash turn: "<<error.what()<<'\n';
+        return;
+    }
+    // Saved prefixes are keyed by tokens, which cannot identify an image.
+    for(NSDictionary *turn in next[@"messages"])if(turn[@"parts"])return;
+    // Started while the reply still holds the inference lock, so it runs after the reply.
+    std::thread([session,next,arrival,&inference,&arrivals]{@autoreleasepool {
+        try {
+            std::lock_guard guard(inference);
+            // A request that arrived first computes this turn itself, or has no use for it.
+            if(arrivals.load()!=arrival)return;
+            NSDictionary *result=[session prepareConversation:next];
+            if(getenv("MILLIE_FLASH_METRICS")){
+                // Measurement only: the internal report never reaches HTTP clients.
+                NSData *metrics=[NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+                if(metrics)NSLog(@"MILLIE_KEPT_TURN %@",[[NSString alloc] initWithData:metrics encoding:NSUTF8StringEncoding]);
+            }
+        } catch(const std::exception &error) {
+            std::cerr<<"Could not keep the finished Flash turn: "<<error.what()<<'\n';
+        }
+    }}).detach();
+}
 }
 
 int main(int argc,char **argv) {
@@ -48,6 +86,9 @@ int main(int argc,char **argv) {
         if(projector)[session setVisionProjectorPath:projector];
         const auto model=millie2::flash::modelAlias(argv[1]);
         std::mutex inference;
+        // Counts chat requests as they arrive, so a turn kept after a reply can
+        // tell whether another request came in before it ran.
+        std::atomic<uint64_t> arrivals{0};
         httplib::Server server;
         const int residentExperts=getenv("PHONE_FLASH_RESIDENTS")?std::stoi(getenv("PHONE_FLASH_RESIDENTS")):64;
         const double expertBias=getenv("PHONE_BIAS")?std::stod(getenv("PHONE_BIAS")):0.5;
@@ -66,6 +107,7 @@ int main(int argc,char **argv) {
         }catch(const std::exception &e){millie2::respond(res,{{"error",{{"message",e.what()}}}},400);}}});
         auto responses=millie2::responseRoutes(server);
         server.Post(R"(/v1/(chat/completions|responses))",[&](const auto &req,auto &res){@autoreleasepool {try{
+            const uint64_t arrival=++arrivals;
             millie2::ChatProtocol protocol(req,responses);
             const auto &body=protocol.body;
             NSDictionary *request=chatRequest(body,projector!=nil,model);
@@ -79,21 +121,34 @@ int main(int argc,char **argv) {
             // Without max_tokens the reply may run to the end of the context.
             size_t budget=request[@"max_tokens"]?[request[@"max_tokens"] unsignedIntegerValue]:1048576-prompt;
             if(prompt+budget>1048576)throw std::invalid_argument("Prompt and requested output exceed the 1M context");
-            millie2::serveChatReply(req,res,std::move(protocol),NSUUID.UUID.UUIDString.UTF8String,model,
-                [request[@"promptTemplate"][@"thinkingBudgetTokens"] intValue]>0,std::move(tools),budget,
-                [&,request](const millie2::EmitReply &emit,const millie2::StopReply &disconnected){@autoreleasepool {
+            const bool thinking=[request[@"promptTemplate"][@"thinkingBudgetTokens"] intValue]>0;
+            // Copied before the call: protocol, which owns body, is moved into it.
+            Json history=body;
+            millie2::serveChatReply(req,res,std::move(protocol),NSUUID.UUID.UUIDString.UTF8String,model,thinking,tools,budget,
+                [&,request,history=std::move(history),tools,thinking,budget,arrival](const millie2::EmitReply &emit,const millie2::StopReply &disconnected){@autoreleasepool {
                     std::lock_guard guard(inference);
                     if(disconnected())throw std::runtime_error("Client disconnected");
                     NSMutableDictionary *current=[request mutableCopy];
                     current[@"shouldStop"]=^BOOL{return disconnected();};
-                    auto result=[session reply:current delta:^(NSString *piece){emit(std::string(piece.UTF8String));}];
+                    millie2::ReplyMessage collected("kept-turn",thinking,tools);
+                    auto *collector=&collected;
+                    auto result=[session reply:current delta:^(NSString *piece){
+                        const std::string text(piece.UTF8String);
+                        collector->feed(text);
+                        emit(text);
+                    }];
                     if(getenv("MILLIE_FLASH_METRICS")){
                         // Measurement only (op4-perf): the internal report never reaches HTTP clients.
                         NSData *metrics=[NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
                         if(metrics)NSLog(@"MILLIE_METRICS %@",[[NSString alloc] initWithData:metrics encoding:NSUTF8StringEncoding]);
                     }
-                    return millie2::ChatUsage{[result[@"promptTokens"] unsignedIntegerValue],
+                    const millie2::ChatUsage usage{[result[@"promptTokens"] unsignedIntegerValue],
                         [result[@"estimatedTokens"] unsignedIntegerValue],[result[@"promptTokensReused"] unsignedIntegerValue]};
+                    // A reply the session kept as it was generated needs no second pass.
+                    if([result[@"completed"] boolValue] && ![result[@"turnKept"] boolValue] && !disconnected())
+                        keepFinishedTurn(session,inference,arrivals,arrival,history,
+                            collected.finish(budget && usage.completion>=budget),projector!=nil,model);
+                    return usage;
                 }});
         }catch(const millie2::PreviousResponseNotFound &e){millie2::respond(res,{{"error",{{"message",e.what()}}}},404);}catch(const std::exception &e){millie2::respond(res,{{"error",{{"message",e.what()}}}},400);}}});
         // Delete a conversation's cached prefix once a client is done with it.
