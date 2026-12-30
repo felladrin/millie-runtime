@@ -111,7 +111,12 @@ int main(int argc,char **argv) {
             millie2::ChatProtocol protocol(req,responses);
             const auto &body=protocol.body;
             NSDictionary *request=chatRequest(body,projector!=nil,model);
-            if(projector){
+            // Encoding an image needs the session, and promptLength counts its tokens, so only a
+            // request with images waits for the lock here. Any other streamed request returns at once:
+            // the client gets its headers and keep-alives while the reply waits for the lock below.
+            bool images=false;
+            for(NSDictionary *turn in request[@"messages"])if(turn[@"parts"])images=true;
+            if(images){
                 std::lock_guard guard(inference);
                 request=[session prepareVisionInput:request];
             }
