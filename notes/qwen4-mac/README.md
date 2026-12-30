@@ -182,8 +182,8 @@ Decode settings also measured and dropped (b3ab175, decode tok/s medians): RBA t
 - Start from the fine-tune's Hugging Face checkpoint (BF16 safetensors), convert it with `convert_qwen4_hf_to_gguf.py`, then run the Q4 steps. It must keep the base's tensors, 40 layers and 256 experts.
 - An already-quantized GGUF (Q4_K_M and the like) is not a valid input: re-quantizing adds a second rounding error, `llama-quantize` refuses it without `--allow-requantize`, and upstream llama.cpp's converter writes merged tensors that the steps here were not checked with.
 - The converter copies the tokenizer and chat template from the release, and it does not convert vision weights (images use the projector GGUF from the runtime package).
-- Example, checked on 2026-12-18 without downloading weights, not run: [bottlecapai/ThinkingCap-Qwen4-35B-A3B](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B) (apache-2.0, `config.json` identical to the base's, the same 1466 tensor names).
-- Not tested yet: any real fine-tune end to end, and the speed of the base `flash-router.bin` on a fine-tune.
+- Example, run on 2026-12-18: [bottlecapai/ThinkingCap-Qwen4-35B-A3B](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B) (apache-2.0, the same config, tokenizer and chat template files as the base checkpoint, the same 1466 tensor names). It went through convert, quantize and serve, and its three decode runs overlapped the release's (35.2-38.78 vs 35.11-38.03 tok/s).
+- Not tested yet: a quality score for a real fine-tune, and how often the base `flash-router.bin` predicts a fine-tune's experts correctly.
 - Importance matrix: start without one; collect a new one on the fine-tune's own Q4 only when the file will be published for others, and measure it with the KL script.
 
 Details, the code references and the ThinkingCap commands: [q4-from-bf16-howto.md](q4-from-bf16-howto.md), section "Fine-tunes".
