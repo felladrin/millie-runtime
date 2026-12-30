@@ -1,106 +1,17 @@
 # Millie Runtime
 
-Millie Runtime is LLMs For All's inference runtime, built on [llama.cpp](https://github.com/ggml-org/llama.cpp).
-It uses expert streaming and attention streaming to run models whose weights and attention cache exceed available memory.
-The [Millie 2 paper](https://arxiv.org/abs/2611.41874) describes both methods.
-The runtime also uses custom quantization formats for Millie's weights and supports both text and image input.
+This is a fork of [llmsforall/millie-runtime](https://github.com/llmsforall/millie-runtime). I created it to iterate faster on features I needed to run Qwen4 on my Mac.
 
-## Millie-Qwen4
+## Features this fork adds
 
-Run [Millie-Qwen4](tools/millie2/README.md#millie-qwen4) from the pinned Hugging Face snapshot with `millie-chat`. The macOS package includes its DFlash draft and vision projector. The [iPhone example](tools/millie2/apple/tutorial/README.md) uses the same Runtime source, model manifest, and draft as the app.
-
-## Millie 2
-
-[Millie 2 Flash Preview](https://huggingface.co/llmsforall/Millie-2-Flash-Preview-2026-12-05) runs on Apple Silicon, iPhone, Linux x86-64 and Windows x86-64. Use the eight published GGUF shards and the trained lookahead router. The macOS runtime defaults to Q8_0 hyperconnections. The runtime supports persistent Q8 KV caching. Apple devices use streamed attention and the Linux and Windows backends use native attention. See the [Millie 2 Flash Preview instructions](tools/millie2/README.md#millie-2-flash-preview).
-
-Download the complete [Millie 2 Q3](https://huggingface.co/llmsforall/Millie-2-Q3) or
-[Millie 2 Ternary](https://huggingface.co/llmsforall/Millie-2-Ternary) model directory.
-Each includes its matching multi-token prediction (MTP) head.
-
-For desktop inference, extract the runtime archive for your platform. To download
-Q3 with the Hugging Face CLI, run this from the extracted runtime directory:
-
-```sh
-hf download llmsforall/Millie-2-Q3 --local-dir ./models/Millie-2-Q3
-```
-
-Start the server from that directory. On Windows, use PowerShell and run
-`py .\bin\millie-chat.py .\models\Millie-2-Q3`. On macOS or Linux, run:
-
-```sh
-bin/millie-chat ./models/Millie-2-Q3
-```
-
-Leave the server running. In a second terminal, send a first question:
-
-```sh
-curl -N http://127.0.0.1:28297/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"millie-2-q3","messages":[{"role":"user","content":"Write a two-line poem about rain."}],"max_tokens":64,"stream":true}'
-```
-
-The answer arrives as text fragments in `choices[0].delta.content`, followed by
-`data: [DONE]`. Omit `"stream"` to receive one JSON response. For Ternary, start
-the server with the Ternary model directory and use `millie-2-ternary` in the
-request. The desktop server also supports `/v1/responses` and function tools.
-
-The server listens on `127.0.0.1:28297` and works with Millie CLI. On Linux,
-the launcher uses Vulkan, the model’s MTP head, disk-backed experts and host
-K/V. On macOS, it uses Metal and streamed attention at the native context
-length. See the [Millie 2 guide](tools/millie2/README.md) for CLI configuration,
-standalone generation and longer contexts. For phones, follow the
-[iPhone source build and first question](tools/millie2/README.md#iphone) or
-the [REDMAGIC first run](tools/millie2/README.md#redmagic-android).
-
-## Millie 1.1
-
-1. Download the archive for your platform from [Releases](https://github.com/llmsforall/millie-runtime/releases) and extract it.
-2. Download `Millie-1.1-35B-A3B-Ternary.gguf` from [Millie 1.1 Ternary on Hugging Face](https://huggingface.co/llmsforall/Millie-1.1-35B-A3B-Ternary).
-3. Open a terminal in the extracted runtime folder and run:
-
-```sh
-./bin/llama-cli \
-  -m /path/to/Millie-1.1-35B-A3B-Ternary.gguf \
-  --jinja --reasoning off \
-  --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 \
-  --presence-penalty 1.5 --repeat-penalty 1
-```
-
-Replace `/path/to/` with your model's location, then type a message to chat.
-For thinking, use `--reasoning on --temp 1.0 --top-p 0.95` instead.
-
-For images, also download `Millie-1.1-35B-A3B-vision.gguf` from the same model
-page and add these arguments:
-
-```sh
---mmproj /path/to/Millie-1.1-35B-A3B-vision.gguf --image /path/to/photo.jpg
-```
-
-The runtime supports ordinary inference and a low-memory mode that keeps a
-bounded number of experts resident per layer. Low-memory mode currently
-requires Apple Metal. See [low-memory setup](docs/hot-experts.md).
-
-Prefer to build it yourself? See [build instructions](docs/build-millie.md).
-
-## Millie 1
-
-The original Millie 35B-A3B models are available in three sizes on Hugging Face:
-[7 GB](https://huggingface.co/llmsforall/Millie-35B-A3B-7GB),
-[9 GB](https://huggingface.co/llmsforall/Millie-35B-A3B-9GB), and
-[11 GB](https://huggingface.co/llmsforall/Millie-35B-A3B-11GB).
-
-## More information
-
-- [Custom tensor formats](docs/tensor-types.md)
-- [Command-line usage](tools/cli/README.md)
-- [Local server and API](tools/server/README.md)
-- [Millie CLI](https://github.com/llmsforall/millie-cli), a separate application using this runtime
-- [Upstream llama.cpp documentation](https://github.com/ggml-org/llama.cpp#readme)
-
-Existing `llama_*` APIs and executable names such as `llama-cli` and
-`llama-server` are retained for compatibility.
-
-## License
-
-MIT licensed. See [LICENSE](LICENSE) for the ggml authors' and LLMs For All's
-copyright notices and license terms.
+- A converter from a Qwen4 MoE Hugging Face checkpoint to a BF16 GGUF, with value checks and a structure check against the official Q4 release's tensor census, which ships next to it ([#2](https://github.com/felladrin/millie-runtime/pull/2), [#5](https://github.com/felladrin/millie-runtime/pull/5)).
+- The Flash server runs the full-precision BF16 GGUF on the Mac: full-precision experts are routed exactly by default (the expert type comes from the GGUF headers of every shard of a split file), and the seeded initial expert reads copy any expert type ([#2](https://github.com/felladrin/millie-runtime/pull/2)).
+- A writer for the 2-bit per-layer embedding table, and both Flash backends take that table's width from the file's tensor type ([#2](https://github.com/felladrin/millie-runtime/pull/2)).
+- A script and a guide to rebuild the Q4 model from the BF16 GGUF ([#2](https://github.com/felladrin/millie-runtime/pull/2), [#3](https://github.com/felladrin/millie-runtime/pull/3)).
+- DFlash draft depth chosen per Mac GPU family, from a key in the bundled Metal profile ([#1](https://github.com/felladrin/millie-runtime/pull/1)).
+- A benchmark for the Flash server that sets the long prompt length, keeps the prefill phases apart, checks greedy output and records draft depth and verify and draft times ([#1](https://github.com/felladrin/millie-runtime/pull/1)).
+- The macOS servers answer chat completions with a llama-server timings block, so a proxy such as llama-swap reports prefill and decode speed ([#9](https://github.com/felladrin/millie-runtime/pull/9)).
+- A reasoning reply's turn is computed while the client reads the reply, so the next request reuses it instead of computing it again ([#7](https://github.com/felladrin/millie-runtime/pull/7)).
+- A Mac with 24 GB of memory or more skips the bootstrap prefill on long prompts, which keeps the request's tools visible ([#6](https://github.com/felladrin/millie-runtime/pull/6)).
+- Diagnostics behind `MILLIE_FLASH_METRICS`, `MILLIE_PHONE_REPORT`, `PHONE_SLOT_STATS`, `PHONE_TOP5` and `PHONE_KV_F16` ([#1](https://github.com/felladrin/millie-runtime/pull/1), [#2](https://github.com/felladrin/millie-runtime/pull/2)).
+- Measurement notes, how-to guides and eval scripts for Qwen4 on the Mac, plus the steps to make a Q4 from a fine-tune's checkpoint ([#3](https://github.com/felladrin/millie-runtime/pull/3), [#4](https://github.com/felladrin/millie-runtime/pull/4)).
