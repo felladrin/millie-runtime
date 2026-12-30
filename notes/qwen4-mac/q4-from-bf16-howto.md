@@ -14,7 +14,7 @@ On first-token top-5 (10 prompts), ours picks the same top-1 as the official fil
 
 - The BF16 GGUF of the model (one file, 103 GiB for Qwen4-35B-A3B), in the qwen4exp layout: the same tensor names and shapes as the official release (1022 tensors).
 - `llama-quantize` from upstream llama.cpp, a CPU-only build: `cmake --build upstream-llama/build-cpu --target llama-quantize -j 4` (built at upstream e2dd959).
-- `tools/millie2/apple/flash/ple_q2.py` from branch `fullprec/qwen4-bf16` (commit 977a769), run with the worktree's venv (numpy; gguf-py is loaded from the checkout).
+- `tools/millie2/apple/flash/ple_q2.py` from `main` (last changed in 977a769), run with the worktree's venv (numpy; gguf-py is loaded from the checkout).
 - `flash-router.bin` from the official release folder.
 - Disk: 85 GiB for the work file (29.4 GiB), the PLE cache (6.0 GiB) and one or two finished files (24.6 GiB each).
 - Time on the M1 Max: quantize 59 s, PLE table 20 min on 8 CPU workers, PLE copy 1.4 min.
@@ -109,8 +109,8 @@ Not tested: loading or running any such file, and its speed.
 
 ### Not tested yet
 
-- Any real fine-tune, end to end (convert, quantize, serve, score). Every file above is the base model.
-- How fast `flash-router.bin` works on a fine-tune (next sections).
+- A score for a real fine-tune. ThinkingCap went through convert, quantize and serve (see "Example: ThinkingCap" below), but its quality and its KL to its own BF16 were not measured. Every file above is the base model.
+- How often `flash-router.bin` predicts a fine-tune's experts correctly. With the base model's router, ThinkingCap's three decode runs overlapped the release's (35.2-38.78 vs 35.11-38.03 tok/s, below). Runs in one set differ by up to 3.58 tok/s, so a smaller speed loss would not show, and the router's predictions were not measured.
 
 ### Vision
 
@@ -118,33 +118,49 @@ Not tested: loading or running any such file, and its speed.
 - This repository's converter does not convert vision weights, and nothing here writes a projector.
 - Not checked: whether the release projector equals the base model's vision weights (the base safetensors are no longer on this Mac), and whether a given fine-tune changed its vision weights. A fine-tune that did not change `model.visual.*` can keep the release projector; one that did would need its own projector, which these notes do not cover.
 
-### Example: ThinkingCap (not run)
+### Example: ThinkingCap
 
-[bottlecapai/ThinkingCap-Qwen4-35B-A3B](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B) is a public fine-tune. Checked on 2026-12-18 through the Hugging Face API and its two small JSON files (no weights downloaded):
+[bottlecapai/ThinkingCap-Qwen4-35B-A3B](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B) is a public fine-tune. Checked on 2026-12-18 through the Hugging Face API and its two small JSON files, before the download:
 
 - Not gated, license apache-2.0, card `base_model: Qwen/Qwen4-35B-A3B`, `base_model_relation: finetune`, pipeline tag image-text-to-text.
 - 33 safetensors shards, 56,823,261,808 BF16 parameters.
 - `config.json`: no differences from the base's (40 layers, 256 experts, 8 per token, 1 MTP layer).
 - `model.safetensors.index.json`: the same 1466 tensor names as the base (333 of them `model.visual.*`) and the same `total_size`, 113,646,523,896 B.
-- Not checked: its tokenizer and chat template files, and whether its vision or PLE weights differ from the base.
+- Not checked: whether its vision or PLE weights differ from the base.
 
-Commands (not run). Disk: 105.84 GiB for the download, 103.49 GiB for the BF16 GGUF, then 29.38 GiB for the work file and 24.61 GiB for the final file.
+Run on 2026-12-18 on the M1 Max, with the commands below:
+
+- Download: revision `debbacbf319359d7ba2ec924da7dce4d4ffe44cf`, 62 files, 105.84 GiB, 20 min. The shards hold the 1466 tensors and the `total_size` of the index.
+- Tokenizer, chat template and configs: byte-identical to the base Hugging Face checkpoint's (`cmp` on every file except the weights), so ThinkingCap did not change them. Only `README.md` and `.gitattributes` differ, and 7 images exist only in ThinkingCap. Not checked: whether the tokenizer, chat template and sampling defaults that the converter takes from the official Q4 GGUF match these files.
+- Convert: 86 s, 1022 tensors, 103.49 GiB. `--check-only` printed `structure check: 1022 tensors, 0 problems`.
+- Step 1 dry run: quant size 30075.97 MiB, the same as the base model's. Its counts per type were not recorded.
+- Quantize: 63 s. The work file is 31,547,970,176 B, the same size as the base model's.
+- PLE table: the hash check did not run, because the base BF16 GGUF was already deleted. So the run wrote the fine-tune's own table with `--bf16` (25 min on 8 workers, a 5.96 GiB cache).
+- Router: the release's `flash-router.bin`, sha256 `de62940aa972668f9b27f30477985e091908eaeb4eab469315c80bad2c86deb9` (as in `tools/millie2/flash/qwen4-release.json`).
+- Result: `thinkingcap-q4.gguf`, 26,427,855,488 B (24.61 GiB), sha256 `378706bf0342a579f4b4c5b9446dace717850559330130a797a6481e1745ac64`.
+- Serve check, the same script for both files, on a build of this repository at 56ed9f4: ThinkingCap on `millie-serve-flash` (radix-q8 draft, vision projector), the release on `millie-chat`.
+- Decode of 256 tokens, greedy, thinking off, 3 runs each: ThinkingCap 35.2 / 38.78 / 36.38 tok/s, peak wired 10.73 GiB; the release 38.03 / 35.11 / 37.51 tok/s, 10.7 GiB. Three short prompts got correct answers from both.
+- Tools: the converter at 628518e (unchanged on `main` since), `ple_q2.py` at 977a769 (the same file as on `main`), `llama-quantize` as in "What you need".
+- At 977a769 the converter reads its census from a path outside this repository. So the run took the converter from `main`.
+
+Disk: 105.84 GiB for the download, 103.49 GiB for the BF16 GGUF, then 29.38 GiB for the work file, 5.96 GiB for the PLE cache and 24.61 GiB for the final file. The run deleted the download after the structure check.
 
 ```bash
 # variables as in "Commands" above (OPS, WT, PY, QUANTIZE, REL, W, QARGS); BF16 is the base BF16 GGUF
 TC=$HOME/models/ThinkingCap-Qwen4-35B-A3B
 TCBF16=$HOME/models/ThinkingCap-Qwen4-35B-A3B-BF16.gguf
 OUT=$HOME/models/thinkingcap-q4; mkdir -p $OUT
-hf download bottlecapai/ThinkingCap-Qwen4-35B-A3B --local-dir $TC   # 105.84 GiB
-cd $WT
-$PY convert_qwen4_hf_to_gguf.py --model $TC --q4-gguf $REL --out $TCBF16
-# PLE table: run the hash snippet from "The PLE table" below on $BF16 and $TCBF16 (from the repository root)
-$QUANTIZE --dry-run "${QARGS[@]}" $TCBF16 Q4_0 8          # expect 375 q4_0, 242 q8_0, 405 kept
+hf download bottlecapai/ThinkingCap-Qwen4-35B-A3B --revision debbacbf319359d7ba2ec924da7dce4d4ffe44cf --local-dir $TC   # 105.84 GiB
+cd $HOME/Repositories/millie-runtime   # this repository at main: the converter, its census and ple_q2.py
+$PY -I convert_qwen4_hf_to_gguf.py --model $TC --q4-gguf $REL --out $TCBF16
+$PY -I convert_qwen4_hf_to_gguf.py --model $TC --q4-gguf $REL --out $TCBF16 --check-only   # structure check: 1022 tensors, 0 problems
+# PLE table: run the hash snippet from "The PLE table" below on $BF16 and $TCBF16 (from the repository root); not run for ThinkingCap
+$QUANTIZE --dry-run "${QARGS[@]}" $TCBF16 Q4_0 8          # expect 375 q4_0, 242 q8_0, 405 kept (not recorded for ThinkingCap)
 $QUANTIZE "${QARGS[@]}" $TCBF16 $W/thinkingcap-q4-base.gguf Q4_0 8
 # equal PLE hashes: copy the official table
-$PY -I tools/millie2/apple/flash/ple_q2.py --in $W/thinkingcap-q4-base.gguf --out $OUT/thinkingcap-q4.gguf --copy-from $REL
-# different hashes: quantize the fine-tune's own table instead
-# $PY -I tools/millie2/apple/flash/ple_q2.py --in $W/thinkingcap-q4-base.gguf --out $OUT/thinkingcap-q4.gguf --bf16 $TCBF16 --workers 8
+# $PY -I tools/millie2/apple/flash/ple_q2.py --in $W/thinkingcap-q4-base.gguf --out $OUT/thinkingcap-q4.gguf --copy-from $REL
+# different hashes, or no hash check (the ThinkingCap run): quantize the fine-tune's own table
+$PY -I tools/millie2/apple/flash/ple_q2.py --in $W/thinkingcap-q4-base.gguf --out $OUT/thinkingcap-q4.gguf --bf16 $TCBF16 --cache $W/thinkingcap-ple.q2 --workers 8
 cp $REL/flash-router.bin $OUT/
 ```
 
@@ -179,7 +195,7 @@ The copied table is the official one, byte for byte. The ple_q2 table matches 93
 
 ### flash-router.bin
 
-`flash-router.bin` is a trained lookahead adapter: resident experts per layer and per-layer prediction matrices (Model.hpp:16-24). This repository does not have the trainer. A fine-tune reuses the base model's file. If the fine-tune changed its routing, the lookahead predicts experts less well. That affects which experts are cached ahead of time, so it can cost speed. This was not measured: the files above are the base model.
+`flash-router.bin` is a trained lookahead adapter: resident experts per layer and per-layer prediction matrices (Model.hpp:16-24). This repository does not have the trainer. A fine-tune reuses the base model's file. If the fine-tune changed its routing, the lookahead predicts experts less well. That affects which experts are cached ahead of time, so it can cost speed. How well it predicts a fine-tune's experts was not measured. ThinkingCap's decode runs with this file overlapped the release's (see "Example: ThinkingCap"), but three runs per file would not show a small speed loss.
 
 ## What is not reproduced, and why
 
